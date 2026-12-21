@@ -26,6 +26,15 @@ enum RemoteArtwork {
         return urls[id]
     }
 
+    private static func claim(_ id: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return inFlight.insert(id).inserted
+    }
+
+    private static func release(_ id: UUID) {
+        lock.lock(); inFlight.remove(id); lock.unlock()
+    }
+
     static func isCached(_ id: UUID) -> Bool {
         FileManager.default.fileExists(atPath: AppPaths.artworkURL(for: id).path)
     }
@@ -34,12 +43,8 @@ enum RemoteArtwork {
     @discardableResult
     static func ensure(_ id: UUID, url: URL?) async -> Bool {
         if isCached(id) { return true }
-        guard let url = url ?? self.url(for: id) else { return false }
-        lock.lock()
-        if inFlight.contains(id) { lock.unlock(); return false }
-        inFlight.insert(id)
-        lock.unlock()
-        defer { lock.lock(); inFlight.remove(id); lock.unlock() }
+        guard let url = url ?? self.url(for: id), claim(id) else { return false }
+        defer { release(id) }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         guard let result = try? await URLSession.shared.data(for: request),
