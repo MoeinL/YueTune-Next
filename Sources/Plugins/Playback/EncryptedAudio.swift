@@ -46,20 +46,20 @@ enum EncryptedAudio {
                     try? FileManager.default.removeItem(at: raw)
                     throw PluginError("no-stream", "这个音质是 Ogg 格式，系统播放器不支持，请在 设置 → 通用 换一个音质")
                 }
-                let final = base.appendingPathExtension(ext)
-                try FileManager.default.moveItem(at: raw, to: final)
-                return final
+                let output = base.appendingPathExtension(ext)
+                try FileManager.default.moveItem(at: raw, to: output)
+                return output
             case "qishui"?:
                 guard let key else { throw PluginError("decrypt", "汽水音乐音频缺少 play_auth") }
                 do {
                     let aesKey = try QishuiDecryptor.key(fromPlayAuth: key)
                     let input = [UInt8](try Data(contentsOf: file))
-                    let output = try QishuiDecryptor.decrypt(input, key: aesKey, ctr: { k, iv, data in
+                    let decrypted = try QishuiDecryptor.decrypt(input, key: aesKey, ctr: { k, iv, data in
                         try HostCrypto.aesCTR(key: k, iv: iv, data: data)
                     })
-                    let final = base.appendingPathExtension(QishuiDecryptor.fileExtension(of: output))
-                    try Data(output).write(to: final)
-                    return final
+                    let output = base.appendingPathExtension(QishuiDecryptor.fileExtension(of: decrypted))
+                    try Data(decrypted).write(to: output)
+                    return output
                 } catch let error as PluginError {
                     throw error
                 } catch {
@@ -68,9 +68,9 @@ enum EncryptedAudio {
             case nil:
                 let head = try EncryptedAudio.readHead(file)
                 let ext = QMCDecryptor.detectExtension(head) ?? EncryptedAudio.guessExtension(format: format, url: remoteURL)
-                let final = base.appendingPathExtension(ext)
-                try FileManager.default.copyItem(at: file, to: final)
-                return final
+                let output = base.appendingPathExtension(ext)
+                try FileManager.default.copyItem(at: file, to: output)
+                return output
             case let other?:
                 throw PluginError("no-stream", "不支持的音频加密方式：\(other)")
             }
