@@ -42,18 +42,23 @@ enum Deflate {
         case .zlib:
             var out: [UInt8] = [0x78, 0x9C]
             out += raw
-            let a = adler32(data)
-            out += [UInt8(a >> 24 & 0xFF), UInt8(a >> 16 & 0xFF), UInt8(a >> 8 & 0xFF), UInt8(a & 0xFF)]
+            out += bigEndian(adler32(data))
             return Data(out)
         case .gzip:
             var out: [UInt8] = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF]
             out += raw
-            let c = crc32(data)
-            let n = UInt32(truncatingIfNeeded: data.count)
-            out += [UInt8(c & 0xFF), UInt8(c >> 8 & 0xFF), UInt8(c >> 16 & 0xFF), UInt8(c >> 24 & 0xFF)]
-            out += [UInt8(n & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n >> 16 & 0xFF), UInt8(n >> 24 & 0xFF)]
+            out += littleEndian(crc32(data))
+            out += littleEndian(UInt32(truncatingIfNeeded: data.count))
             return Data(out)
         }
+    }
+
+    static func bigEndian(_ v: UInt32) -> [UInt8] {
+        (0..<4).map { i -> UInt8 in UInt8(truncatingIfNeeded: v >> UInt32(24 - 8 * i)) }
+    }
+
+    static func littleEndian(_ v: UInt32) -> [UInt8] {
+        (0..<4).map { i -> UInt8 in UInt8(truncatingIfNeeded: v >> UInt32(8 * i)) }
     }
 
     // MARK: Checksums
@@ -143,7 +148,11 @@ enum Deflate {
             let len = min(65535, bytes.count - pos)
             let final: UInt8 = pos + len >= bytes.count ? 1 : 0
             out.append(final)
-            out += [UInt8(len & 0xFF), UInt8(len >> 8), UInt8(~len & 0xFF), UInt8((~len >> 8) & 0xFF)]
+            let inverted = ~len
+            out.append(UInt8(truncatingIfNeeded: len))
+            out.append(UInt8(truncatingIfNeeded: len >> 8))
+            out.append(UInt8(truncatingIfNeeded: inverted))
+            out.append(UInt8(truncatingIfNeeded: inverted >> 8))
             out += bytes[pos..<(pos + len)]
             pos += len
         } while pos < bytes.count

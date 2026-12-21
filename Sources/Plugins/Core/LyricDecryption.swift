@@ -188,7 +188,10 @@ enum QQDES {
 
     @inline(__always)
     private static func sboxBit(_ a: UInt8) -> Int {
-        Int((a & 0x20) | ((a & 0x1F) >> 1) | ((a & 0x01) << 4))
+        let high: UInt8 = a & 0x20
+        let middle: UInt8 = (a & 0x1F) >> 1
+        let low: UInt8 = (a & 0x01) << 4
+        return Int(high | middle | low)
     }
 
     private static let ip0: [Int] = [57, 49, 41, 33, 25, 17, 9, 1, 59, 51, 43, 35, 27, 19, 11, 3,
@@ -210,27 +213,51 @@ enum QQDES {
         // out[3] uses bits 7,15,23,31; out[2] 6,14,22,30 … out[4] 0,8,16,24.
         let order: [(index: Int, base: Int)] = [(3, 7), (2, 6), (1, 5), (0, 4), (7, 3), (6, 2), (5, 1), (4, 0)]
         for (index, base) in order {
-            let v = bitnumIntR(s1, base, 7) | bitnumIntR(s0, base, 6) | bitnumIntR(s1, base + 8, 5) |
-                bitnumIntR(s0, base + 8, 4) | bitnumIntR(s1, base + 16, 3) | bitnumIntR(s0, base + 16, 2) |
-                bitnumIntR(s1, base + 24, 1) | bitnumIntR(s0, base + 24, 0)
+            var v = bitnumIntR(s1, base, 7)
+            v |= bitnumIntR(s0, base, 6)
+            v |= bitnumIntR(s1, base + 8, 5)
+            v |= bitnumIntR(s0, base + 8, 4)
+            v |= bitnumIntR(s1, base + 16, 3)
+            v |= bitnumIntR(s0, base + 16, 2)
+            v |= bitnumIntR(s1, base + 24, 1)
+            v |= bitnumIntR(s0, base + 24, 0)
             out[index] = UInt8(truncatingIfNeeded: v)
         }
         return out
     }
 
     private static func f(_ state: UInt32, _ key: [UInt8]) -> UInt32 {
-        let t1 = bitnumIntL(state, 31, 0) | ((state & 0xF000_0000) >> 1) | bitnumIntL(state, 4, 5) |
-            bitnumIntL(state, 3, 6) | ((state & 0x0F00_0000) >> 3) | bitnumIntL(state, 8, 11) |
-            bitnumIntL(state, 7, 12) | ((state & 0x00F0_0000) >> 5) | bitnumIntL(state, 12, 17) |
-            bitnumIntL(state, 11, 18) | ((state & 0x000F_0000) >> 7) | bitnumIntL(state, 16, 23)
-        let t2 = bitnumIntL(state, 15, 0) | ((state & 0x0000_F000) << 15) | bitnumIntL(state, 20, 5) |
-            bitnumIntL(state, 19, 6) | ((state & 0x0000_0F00) << 13) | bitnumIntL(state, 24, 11) |
-            bitnumIntL(state, 23, 12) | ((state & 0x0000_00F0) << 11) | bitnumIntL(state, 28, 17) |
-            bitnumIntL(state, 27, 18) | ((state & 0x0000_000F) << 9) | bitnumIntL(state, 0, 23)
-        var l: [UInt8] = [
-            UInt8((t1 >> 24) & 0xFF), UInt8((t1 >> 16) & 0xFF), UInt8((t1 >> 8) & 0xFF),
-            UInt8((t2 >> 24) & 0xFF), UInt8((t2 >> 16) & 0xFF), UInt8((t2 >> 8) & 0xFF),
-        ]
+        var t1 = bitnumIntL(state, 31, 0)
+        t1 |= (state & 0xF000_0000) >> 1
+        t1 |= bitnumIntL(state, 4, 5)
+        t1 |= bitnumIntL(state, 3, 6)
+        t1 |= (state & 0x0F00_0000) >> 3
+        t1 |= bitnumIntL(state, 8, 11)
+        t1 |= bitnumIntL(state, 7, 12)
+        t1 |= (state & 0x00F0_0000) >> 5
+        t1 |= bitnumIntL(state, 12, 17)
+        t1 |= bitnumIntL(state, 11, 18)
+        t1 |= (state & 0x000F_0000) >> 7
+        t1 |= bitnumIntL(state, 16, 23)
+        var t2 = bitnumIntL(state, 15, 0)
+        t2 |= (state & 0x0000_F000) << 15
+        t2 |= bitnumIntL(state, 20, 5)
+        t2 |= bitnumIntL(state, 19, 6)
+        t2 |= (state & 0x0000_0F00) << 13
+        t2 |= bitnumIntL(state, 24, 11)
+        t2 |= bitnumIntL(state, 23, 12)
+        t2 |= (state & 0x0000_00F0) << 11
+        t2 |= bitnumIntL(state, 28, 17)
+        t2 |= bitnumIntL(state, 27, 18)
+        t2 |= (state & 0x0000_000F) << 9
+        t2 |= bitnumIntL(state, 0, 23)
+        var l = [UInt8](repeating: 0, count: 6)
+        l[0] = UInt8(truncatingIfNeeded: t1 >> 24)
+        l[1] = UInt8(truncatingIfNeeded: t1 >> 16)
+        l[2] = UInt8(truncatingIfNeeded: t1 >> 8)
+        l[3] = UInt8(truncatingIfNeeded: t2 >> 24)
+        l[4] = UInt8(truncatingIfNeeded: t2 >> 16)
+        l[5] = UInt8(truncatingIfNeeded: t2 >> 8)
         for i in 0..<6 { l[i] ^= key[i] }
         var s: UInt32 = UInt32(sbox[0][sboxBit(l[0] >> 2)]) << 28
         s |= UInt32(sbox[1][sboxBit(((l[0] & 0x03) << 4) | (l[1] >> 4))]) << 24

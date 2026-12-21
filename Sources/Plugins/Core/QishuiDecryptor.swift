@@ -76,7 +76,7 @@ enum QishuiDecryptor {
             var header = 8
             if size == 1 {
                 guard pos + 16 <= to else { break }
-                size = Int(truncatingIfNeeded: UInt64(be32(d, pos + 8)) << 32 | UInt64(be32(d, pos + 12)))
+                size = Int(truncatingIfNeeded: be64(d, pos + 8))
                 header = 16
             } else if size == 0 {
                 size = to - pos
@@ -111,11 +111,12 @@ enum QishuiDecryptor {
     }
 
     static func be32(_ d: [UInt8], _ p: Int) -> UInt32 {
-        UInt32(d[p]) << 24 | UInt32(d[p + 1]) << 16 | UInt32(d[p + 2]) << 8 | UInt32(d[p + 3])
+        TencentTEA.be32(d, p)
     }
 
     static func be64(_ d: [UInt8], _ p: Int) -> UInt64 {
-        UInt64(be32(d, p)) << 32 | UInt64(be32(d, p + 4))
+        let high = UInt64(be32(d, p)) << 32
+        return high | UInt64(be32(d, p + 4))
     }
 
     struct SencSample {

@@ -45,11 +45,17 @@ struct ZipArchive {
     private func u32(_ at: Int) -> Int {
         guard at + 4 <= data.count else { return 0 }
         let s = data.startIndex + at
-        return Int(data[s]) | Int(data[s + 1]) << 8 | Int(data[s + 2]) << 16 | Int(data[s + 3]) << 24
+        var v = Int(data[s + 3]) << 24
+        v |= Int(data[s + 2]) << 16
+        v |= Int(data[s + 1]) << 8
+        v |= Int(data[s])
+        return v
     }
 
     private func u64(_ at: Int) -> Int {
-        Int(truncatingIfNeeded: UInt64(u32(at)) | UInt64(u32(at + 4)) << 32)
+        let low = UInt64(u32(at))
+        let high = UInt64(u32(at + 4)) << 32
+        return Int(truncatingIfNeeded: low | high)
     }
 
     private mutating func readCentralDirectory() throws {

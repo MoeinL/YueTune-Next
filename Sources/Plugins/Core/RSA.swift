@@ -63,7 +63,8 @@ enum RSAEncryptor {
         var out = [UInt8]()
         var counter: UInt32 = 0
         while out.count < length {
-            let c: [UInt8] = [UInt8(counter >> 24), UInt8(counter >> 16 & 0xFF), UInt8(counter >> 8 & 0xFF), UInt8(counter & 0xFF)]
+            var c = [UInt8](repeating: 0, count: 4)
+            for i in 0..<4 { c[i] = UInt8(truncatingIfNeeded: counter >> UInt32(24 - 8 * i)) }
             out += hash(seed + c)
             counter += 1
         }

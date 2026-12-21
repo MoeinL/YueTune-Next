@@ -87,7 +87,7 @@ enum QMCDecryptor {
         let n = tail.count
         let magic = String(decoding: tail[(n - 4)...], as: UTF8.self)
         if magic == "QTag" || magic == "STag" {
-            let size = Int(tail[n - 8]) << 24 | Int(tail[n - 7]) << 16 | Int(tail[n - 6]) << 8 | Int(tail[n - 5])
+            let size = Int(TencentTEA.be32(tail, n - 8))
             let audioLength = fileLength - 8 - size
             var key: String?
             if magic == "QTag", size > 0, size <= n - 8 {
@@ -96,7 +96,10 @@ enum QMCDecryptor {
             }
             return Layout(audioLength: max(0, audioLength), embeddedKey: key)
         }
-        let size = Int(tail[n - 4]) | Int(tail[n - 3]) << 8 | Int(tail[n - 2]) << 16 | Int(tail[n - 1]) << 24
+        var size = Int(tail[n - 1]) << 24
+        size |= Int(tail[n - 2]) << 16
+        size |= Int(tail[n - 3]) << 8
+        size |= Int(tail[n - 4])
         if size > 0, size < 0x400, size + 4 <= n {
             let keyBytes = tail[(n - 4 - size)..<(n - 4)]
             let allowed = Set(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".utf8))
@@ -258,36 +261,59 @@ struct QMCRC4Cipher: QMCCipher {
 enum TencentTEA {
     private static let delta: UInt32 = 0x9E3779B9
 
+    @inline(__always)
+    static func be32(_ b: [UInt8], _ o: Int) -> UInt32 {
+        var v = UInt32(b[o]) << 24
+        v |= UInt32(b[o + 1]) << 16
+        v |= UInt32(b[o + 2]) << 8
+        v |= UInt32(b[o + 3])
+        return v
+    }
+
+    @inline(__always)
+    static func bytes(_ v0: UInt32, _ v1: UInt32) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: 8)
+        for i in 0..<4 {
+            out[i] = UInt8(truncatingIfNeeded: v0 >> UInt32(24 - 8 * i))
+            out[4 + i] = UInt8(truncatingIfNeeded: v1 >> UInt32(24 - 8 * i))
+        }
+        return out
+    }
+
     static func decryptBlock(_ block: [UInt8], key: [UInt32]) -> [UInt8] {
-        var v0 = UInt32(block[0]) << 24 | UInt32(block[1]) << 16 | UInt32(block[2]) << 8 | UInt32(block[3])
-        var v1 = UInt32(block[4]) << 24 | UInt32(block[5]) << 16 | UInt32(block[6]) << 8 | UInt32(block[7])
+        var v0 = be32(block, 0)
+        var v1 = be32(block, 4)
         var sum = delta &* 16
         for _ in 0..<16 {
-            v1 &-= ((v0 << 4) &+ key[2]) ^ (v0 &+ sum) ^ ((v0 >> 5) &+ key[3])
-            v0 &-= ((v1 << 4) &+ key[0]) ^ (v1 &+ sum) ^ ((v1 >> 5) &+ key[1])
+            v1 &-= round(v0, sum, key[2], key[3])
+            v0 &-= round(v1, sum, key[0], key[1])
             sum &-= delta
         }
-        return [UInt8(v0 >> 24), UInt8(v0 >> 16 & 0xFF), UInt8(v0 >> 8 & 0xFF), UInt8(v0 & 0xFF),
-                UInt8(v1 >> 24), UInt8(v1 >> 16 & 0xFF), UInt8(v1 >> 8 & 0xFF), UInt8(v1 & 0xFF)]
+        return bytes(v0, v1)
     }
 
     static func encryptBlock(_ block: [UInt8], key: [UInt32]) -> [UInt8] {
-        var v0 = UInt32(block[0]) << 24 | UInt32(block[1]) << 16 | UInt32(block[2]) << 8 | UInt32(block[3])
-        var v1 = UInt32(block[4]) << 24 | UInt32(block[5]) << 16 | UInt32(block[6]) << 8 | UInt32(block[7])
+        var v0 = be32(block, 0)
+        var v1 = be32(block, 4)
         var sum: UInt32 = 0
         for _ in 0..<16 {
             sum &+= delta
-            v0 &+= ((v1 << 4) &+ key[0]) ^ (v1 &+ sum) ^ ((v1 >> 5) &+ key[1])
-            v1 &+= ((v0 << 4) &+ key[2]) ^ (v0 &+ sum) ^ ((v0 >> 5) &+ key[3])
+            v0 &+= round(v1, sum, key[0], key[1])
+            v1 &+= round(v0, sum, key[2], key[3])
         }
-        return [UInt8(v0 >> 24), UInt8(v0 >> 16 & 0xFF), UInt8(v0 >> 8 & 0xFF), UInt8(v0 & 0xFF),
-                UInt8(v1 >> 24), UInt8(v1 >> 16 & 0xFF), UInt8(v1 >> 8 & 0xFF), UInt8(v1 & 0xFF)]
+        return bytes(v0, v1)
+    }
+
+    @inline(__always)
+    private static func round(_ v: UInt32, _ sum: UInt32, _ k0: UInt32, _ k1: UInt32) -> UInt32 {
+        let a: UInt32 = (v << 4) &+ k0
+        let b: UInt32 = v &+ sum
+        let c: UInt32 = (v >> 5) &+ k1
+        return a ^ b ^ c
     }
 
     static func words(_ key: [UInt8]) -> [UInt32] {
-        (0..<4).map { i in
-            UInt32(key[i * 4]) << 24 | UInt32(key[i * 4 + 1]) << 16 | UInt32(key[i * 4 + 2]) << 8 | UInt32(key[i * 4 + 3])
-        }
+        [be32(key, 0), be32(key, 4), be32(key, 8), be32(key, 12)]
     }
 
     /// QQ TEA decryption: 1 byte (pad length in low 3 bits) + padding + 2 salt
