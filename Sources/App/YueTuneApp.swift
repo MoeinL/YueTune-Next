@@ -1,0 +1,60 @@
+import SwiftUI
+
+@main
+struct YueTuneApp: App {
+    @State private var library: LibraryStore
+    @State private var player: PlayerService
+    @State private var ui = UIState()
+
+    init() {
+        let library = LibraryStore()
+        _library = State(initialValue: library)
+        _player = State(initialValue: PlayerService(resolver: library))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(library)
+                .environment(player)
+                .environment(ui)
+        }
+        #if os(macOS)
+        .defaultSize(width: 1100, height: 720)
+        #endif
+        .commands {
+            PlaybackCommands(player: player, ui: ui)
+        }
+    }
+}
+
+/// Menu bar commands (macOS) / hardware keyboard shortcuts (iPad).
+@MainActor
+struct PlaybackCommands: Commands {
+    let player: PlayerService
+    let ui: UIState
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("导入音乐…") { ui.isImporterPresented = true }
+                .keyboardShortcut("o", modifiers: .command)
+        }
+        CommandMenu("播放") {
+            Button(player.isPlaying ? "暂停" : "播放") { player.togglePlayPause() }
+                .keyboardShortcut(.return, modifiers: .command)
+            Button("下一首") { player.next() }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+            Button("上一首") { player.previous() }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+            Divider()
+            Button(player.shuffleEnabled ? "关闭随机播放" : "随机播放") { player.toggleShuffle() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            Button("切换重复模式") { player.cycleRepeatMode() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+            Divider()
+            Button(ui.showNowPlaying ? "关闭正在播放" : "显示正在播放") { ui.showNowPlaying.toggle() }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(player.currentTrack == nil && !ui.showNowPlaying)
+        }
+    }
+}

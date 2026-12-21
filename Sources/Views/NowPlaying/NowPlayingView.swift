@@ -1,0 +1,244 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Full-screen player: artwork, scrubber, controls and synced lyrics on top
+/// of a flowing background made from the artwork's colors.
+///
+/// Layout:
+/// - Wide (landscape iPhone, iPad, Mac): artwork + controls left, lyrics right.
+/// - Tall (portrait iPhone): artwork or lyrics (toggle), controls below.
+@MainActor
+struct NowPlayingView: View {
+    @Environment(PlayerService.self) private var player
+    @Environment(LibraryStore.self) private var library
+    @Environment(UIState.self) private var ui
+
+    @State private var palette: [RGBColor] = RGBColor.fallbackPalette
+    @State private var showLyrics = false
+    @State private var showQueue = false
+    @State private var showLyricsImporter = false
+    @State private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let isWide = geo.size.width > geo.size.height && geo.size.width >= 560
+            ZStack {
+                FlowingBackground(colors: palette.map(\.color))
+                Color.black.opacity(0.18).ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    header
+                    if isWide {
+                        wideLayout(size: geo.size)
+                    } else {
+                        tallLayout(size: geo.size)
+                    }
+                }
+                .padding(.horizontal, isWide ? 32 : 24)
+                .padding(.bottom, 12)
+            }
+        }
+        .foregroundStyle(.white)
+        .offset(y: dragOffset)
+        .task(id: player.currentTrack?.id) {
+            guard let id = player.currentTrack?.id else { return }
+            let colors = await ArtworkColorExtractor.palette(for: id)
+            withAnimation(.easeInOut(duration: 1.0)) { palette = colors }
+        }
+        .onChange(of: player.currentTrack == nil) { _, isEmpty in
+            if isEmpty { ui.showNowPlaying = false }
+        }
+        .sheet(isPresented: $showQueue) {
+            QueueView()
+        }
+        .fileImporter(
+            isPresented: $showLyricsImporter,
+            allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .plainText, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first,
+                  let track = player.currentTrack else { return }
+            if library.attachLyrics(from: url, to: track) {
+                player.reloadLyrics()
+            }
+        }
+        #if os(macOS)
+        .onExitCommand { ui.showNowPlaying = false }
+        #endif
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack {
+            Button {
+                ui.showNowPlaying = false
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("收起")
+            .keyboardShortcut(.cancelAction)
+
+            Spacer()
+
+            Capsule()
+                .fill(.white.opacity(0.4))
+                .frame(width: 40, height: 5)
+
+            Spacer()
+
+            Menu {
+                Button("播放队列", systemImage: "list.bullet") { showQueue = true }
+                Button("导入歌词…", systemImage: "text.quote") { showLyricsImporter = true }
+                if let track = player.currentTrack {
+                    AddToPlaylistMenu(trackIDs: [track.id])
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.top, 8)
+        .contentShape(Rectangle())
+        .gesture(dismissDrag)
+    }
+
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                dragOffset = max(0, value.translation.height)
+            }
+            .onEnded { value in
+                if value.translation.height > 120 {
+                    ui.showNowPlaying = false
+                }
+                withAnimation(.spring()) { dragOffset = 0 }
+            }
+    }
+
+    // MARK: - Layouts
+
+    private func tallLayout(size: CGSize) -> some View {
+        let artworkSide = max(120, min(size.width - 48, size.height * 0.45))
+        return VStack(spacing: 20) {
+            ZStack {
+                if showLyrics {
+                    LyricsView(fontSize: 24, onImportLyrics: { showLyricsImporter = true })
+                        .transition(.opacity)
+                } else {
+                    VStack {
+                        Spacer(minLength: 0)
+                        largeArtwork
+                            .frame(width: artworkSide, height: artworkSide)
+                            .scaleEffect(player.isPlaying ? 1 : 0.88)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.75), value: player.isPlaying)
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.3), value: showLyrics)
+
+            trackInfo
+            PlaybackScrubber()
+            TransportControls()
+            bottomBar
+        }
+    }
+
+    private func wideLayout(size: CGSize) -> some View {
+        let leftWidth = min(size.width * 0.42, 460)
+        let artworkSide = min(leftWidth, size.height - 290)
+        return HStack(alignment: .center, spacing: 40) {
+            VStack(spacing: 16) {
+                Spacer(minLength: 0)
+                largeArtwork
+                    .frame(width: max(artworkSide, 120), height: max(artworkSide, 120))
+                trackInfo
+                PlaybackScrubber()
+                TransportControls(scale: size.height < 500 ? 0.8 : 1)
+                bottomBar
+                Spacer(minLength: 0)
+            }
+            .frame(width: leftWidth)
+
+            LyricsView(fontSize: size.width > 1000 ? 30 : 24, onImportLyrics: { showLyricsImporter = true })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - Pieces
+
+    private var largeArtwork: some View {
+        ArtworkView(trackID: player.currentTrack?.id, cornerRadius: 14, pixelSize: ArtworkCache.storedPixelSize)
+            .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+    }
+
+    private var trackInfo: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(player.currentTrack?.title ?? "未在播放")
+                    .font(.title3.bold())
+                    .lineLimit(1)
+                Text(player.currentTrack.map { "\($0.artist) — \($0.album)" } ?? " ")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+            Spacer()
+            if let track = player.currentTrack {
+                Menu {
+                    AddToPlaylistMenu(trackIDs: [track.id])
+                    Button("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                        player.playNext([track])
+                    }
+                } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.title3)
+                        .frame(width: 36, height: 36)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        HStack {
+            Button {
+                showLyrics.toggle()
+            } label: {
+                Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                    .font(.title3)
+                    .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .help("歌词")
+            Spacer()
+            Button {
+                showQueue = true
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.title3)
+                    .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .help("播放队列")
+        }
+        .buttonStyle(.plain)
+        .opacity(0.85)
+    }
+}

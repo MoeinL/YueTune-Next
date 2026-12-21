@@ -1,0 +1,134 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_NAME: YueTune
+  DERIVED_DATA: build/DerivedData
+
+jobs:
+  build:
+    name: Build unsigned iOS IPA + macOS app
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk iphoneos
+          xcrun --show-sdk-version --sdk macosx
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Prepare build directory
+        run: mkdir -p build
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests (LRC parser)
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project "$APP_NAME.xcodeproj" \
+            -scheme "$APP_NAME-macOS" \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee build/test.log | grep -E "Test Suite|Test Case.*(passed|failed)|error:|Executed" || true
+          # grep above only trims the log; fail the step if xcodebuild failed.
+          grep -q "\*\* TEST SUCCEEDED \*\*" build/test.log
+
+      - name: Build iOS app (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project "$APP_NAME.xcodeproj" \
+            -scheme "$APP_NAME-iOS" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee build/ios.log | grep -E "error:|warning: .*(deprecated|unavailable)|BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" build/ios.log
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="$DERIVED_DATA/Build/Products/Release-iphoneos/$APP_NAME.app"
+          test -d "$APP_PATH" || { echo "Missing $APP_PATH"; ls -R "$DERIVED_DATA/Build/Products" | head -50; exit 1; }
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../$APP_NAME-unsigned.ipa" Payload)
+          ls -lh "build/$APP_NAME-unsigned.ipa"
+
+      - name: Build macOS app (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project "$APP_NAME.xcodeproj" \
+            -scheme "$APP_NAME-macOS" \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee build/macos.log | grep -E "error:|BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" build/macos.log
+
+      - name: Ad-hoc sign and zip macOS app
+        run: |
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/$APP_NAME.app"
+          test -d "$APP_PATH" || { echo "Missing $APP_PATH"; exit 1; }
+          # Apple Silicon refuses to launch completely unsigned binaries, so add an
+          # ad-hoc signature (no certificate) with the sandbox entitlements.
+          codesign --force --deep --sign - \
+            --entitlements Config/macOS/YueTune.entitlements \
+            "$APP_PATH"
+          codesign --verify --verbose "$APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "build/$APP_NAME-macOS-unsigned.zip"
+          ls -lh "build/$APP_NAME-macOS-unsigned.zip"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-build-${{ github.run_number }}
+          path: |
+            build/${{ env.APP_NAME }}-unsigned.ipa
+            build/${{ env.APP_NAME }}-macOS-unsigned.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: ${{ env.APP_NAME }} build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          body: |
+            自动构建 · commit ${{ github.sha }}
+
+            - `${{ env.APP_NAME }}-unsigned.ipa`：未签名 iOS 安装包，请用 AltStore / SideStore 侧载（会用你自己的 Apple ID 重新签名）。
+            - `${{ env.APP_NAME }}-macOS-unsigned.zip`：macOS 应用（ad-hoc 签名）。首次打开前执行 `xattr -cr /Applications/${{ env.APP_NAME }}.app`，或右键 → 打开。
+          files: |
+            build/${{ env.APP_NAME }}-unsigned.ipa
+            build/${{ env.APP_NAME }}-macOS-unsigned.zip
+          fail_on_unmatched_files: true
