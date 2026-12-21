@@ -10,17 +10,19 @@ struct RemoteSong: Identifiable, Hashable, Sendable {
     var id: String { "\(sourceID):\(songID)" }
     var title: String { json["title"]?.stringValue ?? json["name"]?.stringValue ?? "未知歌曲" }
 
-    var artists: [(id: String?, name: String)] {
+    typealias Credit = (id: String?, name: String)
+
+    var artists: [Credit] {
         if let list = json["artists"]?.arrayValue {
-            return list.compactMap { a in
-                if let s = a.stringValue { return (nil, s) }
+            return list.compactMap { (a: JSONValue) -> Credit? in
+                if let s = a.stringValue { return (id: nil, name: s) }
                 guard let name = a["name"]?.stringValue else { return nil }
-                return (a["id"]?.stringValue, name)
+                return (id: a["id"]?.stringValue, name: name)
             }
         }
         if let s = json["artists"]?.stringValue {
             return s.split(whereSeparator: { "/、,&".contains($0) })
-                .map { (nil, $0.trimmingCharacters(in: .whitespaces)) }
+                .map { (part: Substring) -> Credit in (id: nil, name: part.trimmingCharacters(in: .whitespaces)) }
         }
         return []
     }
