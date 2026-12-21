@@ -24,9 +24,12 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
     var hasArtwork: Bool
     var dateAdded: Date
 
-    /// Source identifier, `"local"` for imported files. Reserved for future
-    /// `MusicSource` plugins.
+    /// Source identifier: `"local"` for imported files, otherwise the plugin
+    /// source (platform) id.
     var sourceID: String = "local"
+
+    /// Set for songs that play through a plugin (search results, online lists).
+    var remote: RemoteSongRef? = nil
 
     static let unknownArtist = "未知艺人"
     static let unknownAlbum = "未知专辑"

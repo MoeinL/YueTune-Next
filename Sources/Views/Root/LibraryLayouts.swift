@@ -77,6 +77,9 @@ struct SidebarView: View {
                     Label("添加", systemImage: "plus")
                 }
             }
+            ToolbarItem {
+                SettingsToolbarButton()
+            }
         }
     }
 }
@@ -101,7 +104,15 @@ struct PhoneTabView: View {
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack {
-            content().libraryDestinations()
+            content()
+                .libraryDestinations()
+                .toolbar {
+                    #if os(iOS)
+                    ToolbarItem(placement: .topBarLeading) { SettingsToolbarButton() }
+                    #else
+                    ToolbarItem { SettingsToolbarButton() }
+                    #endif
+                }
         }
         .miniPlayerInset()
     }

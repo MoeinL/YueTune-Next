@@ -1,6 +1,6 @@
 # YueTune
 
-一款原生 SwiftUI 本地音乐播放器，iPhone、iPad 与 Mac 共用一套代码。
+一款原生 SwiftUI 音乐播放器，iPhone、iPad 与 Mac 共用一套代码。本地音乐开箱即用，在线平台由兼容 Coda / YueTune `.codaplugin` 格式的第三方插件提供。
 
 > 本仓库是从零开始的全新实现（clean rewrite），只参考了旧版 YueTune 的功能清单，没有复用旧代码。
 
@@ -22,6 +22,64 @@
 - **资料库界面**：歌曲列表、专辑网格、艺人、歌单（新建 / 重命名 / 删除 / 添加歌曲 / 排序）、搜索。
 - **自适应布局**：iPad / Mac 使用 `NavigationSplitView` 侧边栏，iPhone 使用 `TabView`；底部迷你播放条点按展开为全屏播放界面；iPhone 横屏时左侧封面与控制、右侧歌词。
 - **macOS 菜单命令**：⌘O 导入，⌘↩ 播放 / 暂停，⌘← / ⌘→ 切歌，⌥⌘S 随机，⌥⌘R 重复，⌥⌘L 打开正在播放；正在播放界面中空格键播放 / 暂停，Esc 收起。
+
+## 插件（在线平台）
+
+YueTune 不内置任何音乐平台。网易云音乐、QQ 音乐、汽水音乐、酷我、咪咕、Spotify、YouTube、YouTube Music 等平台由第三方插件提供，插件格式与 Coda / 旧版 YueTune 的 `.codaplugin`（插件格式 1）**完全兼容**，现有插件无需修改即可安装使用。
+
+### 安装插件
+
+「设置 → 插件」：
+
+- **插件源**：添加一个插件源网址（类似 AltStore 的源），列表里每个插件右侧显示「安装 / 已安装 / 更新」。例如：
+  `https://cdn.jsdelivr.net/gh/GJY1026/coda-plugins@main/index.json`
+  （应用不预置插件源；插件源为空时页面上有一键添加这个源的按钮。）
+- **从文件安装…**：选择 `.codaplugin`（zip）文件。
+- **从网址安装…**：粘贴 `.codaplugin` 的下载地址。
+
+安装前会显示确认页：提供的平台与能力、权限（`net` / `storage` / `secrets` / `ui.web` / `files.pick`）、可访问的网站（`*` 会醒目提示）、签名状态和来源。插件源给出的 `sha256` 与下载文件不一致时会提示（常见原因是 CDN 缓存未更新），由你决定是否「仍然安装」。
+
+已安装插件的详情页：启用 / 停用、重新启动、检查并安装更新（插件源版本与清单 `updateURL`）、每个平台的「启用 / 只用于匹配 / 停用」、权限与网站、签名与来源、插件日志（`coda.log` 的警告与错误同时写入「运行日志」）、清除插件数据、卸载。
+
+### 登录账号
+
+「设置 → 登录账号」：按插件实现的方式提供扫码（含多渠道）、短信验证码、网页登录（WKWebView）。登录后在「账号管理」显示彩色账号卡片（平台配色、头像、昵称、会员状态、当前账号勾选），点按卡片可切换账号、刷新会员状态或退出登录。凭证保存在钥匙串；支持「导出登录数据到剪贴板 / 从剪贴板导入登录数据」（导出内容包含登录凭证，请勿分享）。
+
+### 搜索与播放
+
+「搜索」默认在所有启用的平台中聚合搜索（可按平台筛选），点按即播放，也可「下一首播放 / 加入播放队列」。播放时才向插件取流（`playback.audio@1`），音质在「设置 → 通用」选择，平台没有该音质时自动降到它能提供的最高一档。
+
+- 平台不提供音源（如 Spotify）或当前歌曲无版权 / 需会员时，自动在其他平台和纯音源插件（`foreignSongs`）中按歌名、歌手、时长匹配同一首歌换源。
+- 加密音频：QQ 音乐 `mflac` / `mmp4`（`qmc`，ekey 派生 + Map / RC4 解密）、汽水音乐（`qishui`，play_auth → AES-128 密钥，CENC AES-CTR 逐样本解密）在本机下载后解密播放，最近几首保留在缓存中用于重播。`wholeFile` 平台同样先下载完整文件。Ogg（`mgg`）格式系统播放器不支持，会提示换音质。
+- 歌词：插件的 `lrc`、逐字 `yrc` / `qrc`（含加密 QRC）/ `krc`（含加密 KRC）/ `lrcx` 转换为逐行歌词，翻译按时间戳显示在原文下方；当前平台没有歌词时向其他平台匹配。
+
+在线首页、歌单、专辑、歌手、评论等浏览界面会在下一阶段加入；宿主已实现这些能力的全部接口（见下）。
+
+### 兼容性说明
+
+- 运行时：每个插件一个独立的 `JSContext`（独立 `JSVirtualMachine`）和串行队列；`activate(coda)` 限时 5 秒，一般调用 20 秒，`getAudioSource` 30 秒（`timeoutMs` 最多 60 秒），换源 10 / 20 秒，登录 10 分钟，云盘上传 30 分钟。超时后脚本再返回的结果被丢弃。Promise 与 Swift `async` 互相桥接，错误按 `coda.sources.error` 的 `code`（`auth-required`、`membership-required`、`not-found`、`no-stream`、`network`…）映射。
+- 宿主 API：`coda.sources`、`coda.net`（`hosts` 白名单、每个插件独立且持久的 Cookie 罐、`query` / `json` / `form` / 字节 / `URLSearchParams` / `multipart` 请求体、重定向控制、`text()` 支持 GBK 等字符集、`upload` 流式上传）、`coda.crypto`（MD5 / SHA1 / SHA256 / SHA384 / SHA512、HMAC、AES ECB / CBC / CTR / GCM、DES / 3DES、RSA PKCS#1 / OAEP / 无填充，支持 PEM、base64 DER 与十六进制模数）、`coda.codec`（UTF-8、base64、hex、latin1、zlib / gzip / raw deflate）、`coda.decrypt`（QRC、KRC、lrcx）、`coda.storage`（4 MB）、`coda.secrets`（钥匙串槽位）、`coda.files`、`coda.ui`（`openWebSession`、`openPage` 含 `evaluate` / `runScript` / `show` / `hide` / `codaFetch` 桥、`openExternal`、`toast`）、`coda.device`、`coda.i18n`、`coda.log`，以及 `fetch`、`URL`、`URLSearchParams`、`Headers`、`TextEncoder` / `TextDecoder`、`atob` / `btoa`、定时器、`console` 等全局对象。原生代码执行所有哈希、加解密与压缩（iOS 上 JavaScriptCore 没有 JIT）。
+- 能力：`search@1`、`songs@1`、`playback.audio@1`、`reports@1`、`lyrics@1`、`auth@1`、`library@1`、`catalog@1`、`recommendations@1`、`explore@1`、`mutations@1`、`coda.home@1`、`coda.charts@1`、`coda.browse@1`、`coda.comments@1`、`coda.cloud@1`、`coda.stats@1` 都有对应的宿主调用；`covers@1`、`coda.settingsSync@1` 与 Coda 一样可以声明但宿主不调用。
+- 管理：插件包为 zip（最大 32 MB，忽略以 `.` 开头的文件），安装时不运行脚本即校验清单；平台 id 被其他插件占用时拒绝安装；插件源 `sha256` 校验；可选的作者 Ed25519 签名（`coda.sig.json`）在首次安装时固定公钥，之后的更新必须由同一把密钥签名；启动崩溃保护（上次启动时崩溃的插件会被暂停）。
+- 已验证：用插件源中的 14 个真实插件（网易云、QQ 音乐、汽水、酷狗、酷我、咪咕、波点、Spotify、YouTube、YouTube Music、Bilibili、Emby、Apple Music、映匣）跑过激活与能力注册，并对网易云、QQ 音乐、汽水、酷我、咪咕、酷狗、波点、Bilibili 实际调用了搜索、取流和歌词（见 `Tools/plugin-harness`）。
+
+### 插件开发调试
+
+DEBUG 构建支持从本机目录直接加载插件（无需打包），与 Coda 相同：
+
+```bash
+CODA_PLUGIN_DEV_DIR=~/coda-plugins "/path/to/YueTune.app/Contents/MacOS/YueTune"
+```
+
+目录本身或其一级子目录含 `plugin.json` 即会加载，自动确认并启用，插件列表中标为「开发」。也可以用 `YUETUNE_PLUGIN_DEV_DIR`。在 Xcode 中可在 Scheme → Run → Environment Variables 里设置。
+
+不用 Xcode 也可以在 Linux / macOS 上用 Node 快速检查插件与宿主运行环境的兼容性：
+
+```bash
+node Tools/plugin-harness/harness.js ~/coda-plugins/netease "晴天 周杰伦"
+```
+
+它直接载入 `PluginPrelude.swift` 里的 JavaScript 运行环境，用 Node 模拟原生桥，执行 `activate`、列出注册的能力，并调用 `searchSongs`、`getAudioSource`、`getLyrics`。
 
 ## 环境要求
 
@@ -45,7 +103,7 @@ open YueTune.xcodeproj
 
 ### 运行单元测试
 
-LRC 解析器有独立的单元测试（`Tests/YueTuneTests/LRCParserTests.swift`），在 macOS 上运行：
+LRC 解析器和插件核心（zip、deflate、清单校验、QMC / TEA、QRC / KRC、汽水密钥、RSA）有独立的单元测试（`Tests/YueTuneTests/`），在 macOS 上运行：
 
 ```bash
 xcodebuild test -project YueTune.xcodeproj -scheme YueTune-macOS -destination 'platform=macOS'
@@ -58,7 +116,7 @@ xcodebuild test -project YueTune.xcodeproj -scheme YueTune-macOS -destination 'p
 `.github/workflows/build-ipa.yml` 会在推送到 `main` 或手动触发（*Actions → Build IPA → Run workflow*）时：
 
 1. 在 `macos-latest` 上安装 XcodeGen 并生成工程；
-2. 运行 LRC 单元测试；
+2. 运行单元测试；
 3. 以 Release 配置、**不签名**方式编译 iOS 应用，并打包为 `YueTune-unsigned.ipa`；
 4. 编译 macOS 应用，ad-hoc 签名后打包为 `YueTune-macOS-unsigned.zip`；
 5. 上传为 Actions 构建产物，并发布到 GitHub Release（标签 `build-<运行编号>`，标记为预发布）。
@@ -93,21 +151,30 @@ Sources/
     Playback/                    PlayerService（AVQueuePlayer 引擎）、NowPlayingService、AudioSessionManager
     Lyrics/                      LRCParser、LyricsService（查找 / 解码歌词）
     Artwork/                     ArtworkCache（缩略图缓存）、ArtworkColorExtractor（k-means 主色提取）
-    Sources/                     MusicSource 协议（未来在线音源插件的占位）
+    Sources/                     MusicSource 协议（早期占位）
+  Plugins/
+    Core/                        纯 Swift：JSONValue、清单、zip / deflate、QMC / 汽水 / QRC / KRC 解密、RSA
+    Runtime/                     JavaScriptCore 运行时、JS 运行环境（prelude）、coda.net / crypto / storage、WebView 与文件桥
+    Manager/                     插件安装与管理、插件源、账号、能力调用客户端
+    Playback/                    播放时取流、换源、加密音频下载解密、歌词转换
   Utilities/                     书签、路径、图片解码、跨平台图片、格式化
   Views/
     Root/                        RootView、侧边栏 / TabView 布局
     Library/                     歌曲、专辑、艺人、歌单、搜索
     NowPlaying/                  正在播放、流动背景、歌词、播放控制、队列
     Components/                  封面、歌曲行、迷你播放条
-Tests/YueTuneTests/              LRC 解析器单元测试
+    Settings/                    设置、插件、插件源、登录、运行日志等
+    Online/                      聚合搜索
+    Plugins/                     平台标识、账号卡片等组件
+Tests/YueTuneTests/              LRC 解析器与插件核心单元测试
+Tools/plugin-harness/            用 Node 检查插件兼容性的小工具
 ```
 
 架构要点：
 
 - 服务层使用 Observation（`@Observable`），通过 `.environment(_:)` 注入视图。
 - `PlayerService` 自己维护逻辑队列（含随机前的原始顺序），`AVQueuePlayer` 中只放「当前 + 下一首」，这样随机、重复、拖动排序不会和 AVFoundation 自身的队列冲突，同时保留无缝切歌。
-- `MusicSource` 协议与 `MusicSourceRegistry` 为后续在线音源插件预留接口，v1 只注册了 `LocalMusicSource`。
+- 在线歌曲是带 `remote` 引用的 `Track`，播放时 `PlayerService` 通过 `PluginPlaybackResolver` 向插件取流（含换源与解密），并提前解析下一首以便无缝切歌。
 
 ## 已知限制
 
@@ -118,7 +185,8 @@ Tests/YueTuneTests/              LRC 解析器单元测试
 
 ## Roadmap
 
-- [ ] **在线音源插件**：基于 `MusicSource` 协议加载用户安装的插件（搜索、播放地址、歌词、封面）。
+- [x] **在线音源插件**：兼容 `.codaplugin` 的插件系统、聚合搜索与在线播放。
+- [ ] **在线浏览界面**：首页、发现、排行榜、歌单 / 专辑 / 歌手详情、评论、我的音乐。
 - [ ] **AutoMix**：根据节拍 / 响度做歌曲间的平滑过渡与交叉淡化。
 - [ ] **听歌报告**：记录播放历史，生成每周 / 年度统计（最常听的歌曲、艺人、时段）。
 - [ ] **iCloud 同步**：通过 CloudKit 同步资料库、歌单和播放记录。

@@ -24,6 +24,8 @@ final class PlayerService {
     private(set) var repeatMode: RepeatMode
     private(set) var lyrics: Lyrics = .empty
     private(set) var currentLyricIndex: Int?
+    /// `true` while an online song's stream is being resolved by its plugin.
+    private(set) var isResolving = false
     var errorMessage: String?
 
     var currentEntry: QueueEntry? {
@@ -63,6 +65,10 @@ final class PlayerService {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
+    @ObservationIgnored private var resolveTask: Task<Void, Never>?
+    @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    /// Resolves plugin songs (online search results) to playable URLs.
+    @ObservationIgnored weak var remoteResolver: RemotePlaybackResolving?
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var resumeAfterInterruption = false
 
@@ -132,6 +138,7 @@ final class PlayerService {
             currentIndex = 0
         }
         if currentItem == nil {
+            if isResolving { return }
             loadCurrent(autoplay: true)
             return
         }
@@ -202,6 +209,9 @@ final class PlayerService {
     func stop() {
         player.pause()
         lyricsTask?.cancel()
+        resolveTask?.cancel()
+        preloadTask?.cancel()
+        isResolving = false
         let items = [currentItem, preloadedItem]
         currentItem = nil
         preloadedItem = nil
@@ -361,6 +371,9 @@ final class PlayerService {
 
     private func loadCurrent(autoplay: Bool) {
         lyricsTask?.cancel()
+        resolveTask?.cancel()
+        preloadTask?.cancel()
+        isResolving = false
         let oldItems = [currentItem, preloadedItem]
         currentItem = nil
         preloadedItem = nil
@@ -374,6 +387,11 @@ final class PlayerService {
         }
         currentTime = 0
         duration = entry.track.duration
+
+        if entry.track.isRemote {
+            startRemoteLoad(entry, autoplay: autoplay)
+            return
+        }
 
         guard let item = makeItem(for: entry.track) else {
             isPlaying = false
@@ -399,7 +417,70 @@ final class PlayerService {
         publishNowPlaying()
     }
 
+    /// Resolves an online song through its plugin, then starts it.
+    private func startRemoteLoad(_ entry: QueueEntry, autoplay: Bool) {
+        isResolving = true
+        lyrics = .empty
+        currentLyricIndex = nil
+        loadLyrics(for: entry.track)
+        publishNowPlaying()
+        let entryID = entry.id
+        let track = entry.track
+        resolveTask = Task { [weak self] in
+            guard let self else { return }
+            guard let resolver = self.remoteResolver else {
+                self.isResolving = false
+                self.errorMessage = "插件系统尚未就绪，无法播放在线歌曲。"
+                return
+            }
+            do {
+                let url = try await resolver.playableURL(for: track)
+                guard !Task.isCancelled, self.currentEntry?.id == entryID, self.currentItem == nil else { return }
+                self.isResolving = false
+                let item = AVPlayerItem(asset: AVURLAsset(url: url))
+                self.currentItem = item
+                self.player.insert(item, after: nil)
+                self.preloadNext()
+                if autoplay {
+                    self.audioSession.activate()
+                    self.player.play()
+                    self.isPlaying = true
+                    resolver.trackDidStart(track)
+                } else {
+                    self.player.pause()
+                    self.isPlaying = false
+                }
+                self.publishNowPlaying()
+            } catch {
+                guard !Task.isCancelled, self.currentEntry?.id == entryID else { return }
+                self.isResolving = false
+                self.isPlaying = false
+                self.errorMessage = "无法播放“\(track.title)”：\(error.localizedDescription)"
+                self.publishNowPlaying()
+            }
+        }
+    }
+
+    /// Resolves the next online song ahead of time and queues it for a gapless start.
+    private func preloadRemote(_ entry: QueueEntry, after current: AVPlayerItem) {
+        guard let resolver = remoteResolver else { return }
+        let entryID = entry.id
+        let track = entry.track
+        preloadTask = Task { [weak self] in
+            guard let url = try? await resolver.playableURL(for: track), !Task.isCancelled, let self else { return }
+            guard self.currentItem === current, self.preloadedItem == nil, let index = self.currentIndex,
+                  let next = self.naturalNextIndex(after: index), self.queue[next].id == entryID else { return }
+            let item = AVPlayerItem(asset: AVURLAsset(url: url))
+            if self.player.canInsert(item, after: current) {
+                self.player.insert(item, after: current)
+                self.preloadedItem = item
+                self.preloadedEntryID = entryID
+            }
+        }
+    }
+
     private func makeItem(for track: Track) -> AVPlayerItem? {
+        guard !track.isRemote else { return nil }
         guard let url = resolver?.resolveURL(for: track) else { return nil }
         scopes.retain(url)
         let item = AVPlayerItem(asset: AVURLAsset(url: url))
@@ -421,6 +502,7 @@ final class PlayerService {
 
     /// Keeps exactly one upcoming item in the `AVQueuePlayer` for gapless playback.
     private func preloadNext() {
+        preloadTask?.cancel()
         if let preloadedItem {
             player.remove(preloadedItem)
             releaseItem(preloadedItem)
@@ -434,6 +516,10 @@ final class PlayerService {
               let nextIndex = naturalNextIndex(after: index) else { return }
 
         let entry = queue[nextIndex]
+        if entry.track.isRemote {
+            preloadRemote(entry, after: currentItem)
+            return
+        }
         guard let item = makeItem(for: entry.track) else { return }
         if player.canInsert(item, after: currentItem) {
             player.insert(item, after: currentItem)
@@ -508,7 +594,10 @@ final class PlayerService {
             preloadedEntryID = nil
             currentTime = 0
             duration = currentTrack?.duration ?? 0
-            if let track = currentTrack { loadLyrics(for: track) }
+            if let track = currentTrack {
+                loadLyrics(for: track)
+                if track.isRemote { remoteResolver?.trackDidStart(track) }
+            }
             preloadNext()
             publishNowPlaying()
         } else if item == nil, currentItem != nil {
@@ -541,6 +630,14 @@ final class PlayerService {
             currentTime = 0
             updateLyricIndex()
             publishNowPlaying()
+            return
+        }
+        // An online song that was not resolved in time: advance and resolve now.
+        if preloadedItem == nil, let index = currentIndex, let next = naturalNextIndex(after: index),
+           queue[next].track.isRemote {
+            currentIndex = next
+            loadCurrent(autoplay: true)
+            return
         }
         // Other modes: AVQueuePlayer advances to `preloadedItem` (or empties),
         // which `handleCurrentItemChange` picks up.
@@ -553,8 +650,14 @@ final class PlayerService {
         lyrics = .empty
         currentLyricIndex = nil
         let audioURL = currentItem.flatMap { itemURLs[ObjectIdentifier($0)] }
+        let remote = track.isRemote ? remoteResolver : nil
         lyricsTask = Task { [weak self] in
-            let loaded = await LyricsService.lyrics(for: track, audioURL: audioURL)
+            let loaded: Lyrics
+            if track.isRemote {
+                loaded = await remote?.lyrics(for: track) ?? .empty
+            } else {
+                loaded = await LyricsService.lyrics(for: track, audioURL: audioURL)
+            }
             guard !Task.isCancelled, let self, self.currentTrack?.id == track.id else { return }
             self.lyrics = loaded
             self.updateLyricIndex()

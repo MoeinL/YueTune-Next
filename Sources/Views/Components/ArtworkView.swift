@@ -51,7 +51,14 @@ struct ArtworkView: View {
             return
         }
         image = nil
-        image = await ArtworkCache.shared.image(for: trackID, maxPixelSize: pixelSize)
+        if let loaded = await ArtworkCache.shared.image(for: trackID, maxPixelSize: pixelSize) {
+            image = loaded
+            return
+        }
+        // Online songs: fetch the plugin's cover into the cache first.
+        if RemoteArtwork.url(for: trackID) != nil, await RemoteArtwork.ensure(trackID, url: nil) {
+            image = await ArtworkCache.shared.image(for: trackID, maxPixelSize: pixelSize)
+        }
     }
 
     private struct TaskKey: Equatable {

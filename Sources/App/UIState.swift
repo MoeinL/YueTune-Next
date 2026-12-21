@@ -7,6 +7,7 @@ import Observation
 final class UIState {
     var showNowPlaying = false
     var isImporterPresented = false
+    var showSettings = false
 
     /// Pending "new playlist" / "rename playlist" prompt.
     var playlistPrompt: PlaylistPrompt?

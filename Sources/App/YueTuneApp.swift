@@ -8,8 +8,14 @@ struct YueTuneApp: App {
 
     init() {
         let library = LibraryStore()
+        let player = PlayerService(resolver: library)
         _library = State(initialValue: library)
-        _player = State(initialValue: PlayerService(resolver: library))
+        _player = State(initialValue: player)
+        // Online songs resolve through plugins; saved accounts are restored as plugins start.
+        player.remoteResolver = PluginPlaybackResolver.shared
+        PluginManager.shared.pluginDidStart = { pluginID in
+            Task { await AccountStore.shared.restoreSessions(pluginID: pluginID) }
+        }
     }
 
     var body: some Scene {
@@ -38,6 +44,10 @@ struct PlaybackCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("导入音乐…") { ui.isImporterPresented = true }
                 .keyboardShortcut("o", modifiers: .command)
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("设置…") { ui.showSettings = true }
+                .keyboardShortcut(",", modifiers: .command)
         }
         CommandMenu("播放") {
             Button(player.isPlaying ? "暂停" : "播放") { player.togglePlayPause() }

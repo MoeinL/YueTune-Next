@@ -16,6 +16,7 @@ struct RootView: View {
         ZStack {
             libraryLayout
                 .overlay(alignment: .top) { ImportProgressBanner() }
+                .pluginUIPresenter(level: 0)
 
             if ui.showNowPlaying {
                 NowPlayingView()
@@ -23,7 +24,15 @@ struct RootView: View {
                     .zIndex(1)
             }
         }
+        .overlay { PluginToastOverlay() }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: ui.showNowPlaying)
+        .sheet(isPresented: $ui.showSettings) {
+            SettingsView()
+                #if os(macOS)
+                .frame(minWidth: 520, minHeight: 640)
+                #endif
+        }
+        .task { await PluginManager.shared.bootstrap() }
         .fileImporter(
             isPresented: $ui.isImporterPresented,
             allowedContentTypes: LibraryStore.importableTypes,

@@ -63,6 +63,14 @@ targets:
             UTTypeConformsTo: [public.plain-text]
             UTTypeTagSpecification:
               public.filename-extension: [lrc, LRC]
+          - UTTypeIdentifier: com.moeinl.yuetune.codaplugin
+            UTTypeDescription: Coda Plugin
+            UTTypeConformsTo: [public.zip-archive, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [codaplugin]
+        # Plugins may talk to plain-http hosts they list in plugin.json.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_NAME: YueTune
@@ -94,6 +102,14 @@ targets:
             UTTypeConformsTo: [public.plain-text]
             UTTypeTagSpecification:
               public.filename-extension: [lrc, LRC]
+          - UTTypeIdentifier: com.moeinl.yuetune.codaplugin
+            UTTypeDescription: Coda Plugin
+            UTTypeConformsTo: [public.zip-archive, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [codaplugin]
+        # Plugins may talk to plain-http hosts they list in plugin.json.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     entitlements:
       path: Config/macOS/YueTune.entitlements
       properties:
@@ -115,12 +131,14 @@ targets:
   YueTuneTests:
     type: bundle.unit-test
     platform: macOS
-    # The LRC parser has no app dependencies, so it is compiled straight into
-    # the test bundle (no host app, no signing team needed).
+    # The LRC parser and the plugin core (zip, deflate, manifest, decryptors,
+    # RSA) have no app dependencies, so they are compiled straight into the
+    # test bundle (no host app, no signing team needed).
     sources:
       - path: Tests/YueTuneTests
       - path: Sources/Models/Lyrics.swift
       - path: Sources/Services/Lyrics/LRCParser.swift
+      - path: Sources/Plugins/Core
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moeinl.yuetune.tests
