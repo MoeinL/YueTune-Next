@@ -276,9 +276,9 @@ struct RemoteProfileView: View {
     private func statsRow(_ s: JSONValue) -> some View {
         HStack {
             stat("等级", s["level"]?.intValue.map { "Lv.\($0)" })
-            stat("累计听歌", s["listenSongs"]?.intValue.map(String.init))
-            stat("关注", s["follows"]?.intValue.map(String.init))
-            stat("粉丝", s["followeds"]?.intValue.map(String.init))
+            stat("累计听歌", s["listenSongs"]?.intValue.map { String($0) })
+            stat("关注", s["follows"]?.intValue.map { String($0) })
+            stat("粉丝", s["followeds"]?.intValue.map { String($0) })
         }
         .padding(.horizontal, 16)
     }

@@ -44,12 +44,16 @@ extension EnvironmentValues {
 /// A `NavigationStack` with library + online destinations and a push action.
 @MainActor
 struct RoutedNavigationStack<Content: View>: View {
-    @ViewBuilder var content: () -> Content
+    private let content: Content
     @State private var path = NavigationPath()
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            content()
+            content
                 .libraryDestinations()
         }
         .environment(\.pushOnlineRoute, { route in path.append(route) })
