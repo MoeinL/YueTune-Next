@@ -26,6 +26,8 @@ final class LibraryStore: TrackURLResolving {
     var lastError: String?
 
     @ObservationIgnored private var tracksByID: [UUID: Track] = [:]
+    /// Online songs saved into local playlists (not shown as library songs).
+    private(set) var remoteTracks: [UUID: Track] = [:]
     @ObservationIgnored private let writer = LibraryWriter()
     @ObservationIgnored private let fileURL: URL
 
@@ -48,10 +50,61 @@ final class LibraryStore: TrackURLResolving {
 
     // MARK: - Lookup
 
-    func track(withID id: UUID) -> Track? { tracksByID[id] }
+    func track(withID id: UUID) -> Track? { tracksByID[id] ?? remoteTracks[id] }
 
     func tracks(in playlist: Playlist) -> [Track] {
-        playlist.trackIDs.compactMap { tracksByID[$0] }
+        playlist.trackIDs.compactMap { tracksByID[$0] ?? remoteTracks[$0] }
+    }
+
+    // MARK: - Online songs in local playlists
+
+    /// Keeps online songs so local playlists can hold them.
+    func addRemoteTracks(_ newTracks: [Track]) {
+        var changed = false
+        for track in newTracks where track.isRemote && remoteTracks[track.id] == nil {
+            remoteTracks[track.id] = track
+            RemoteArtwork.register(track)
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    /// Adds any tracks (local or online) to a local playlist, skipping duplicates.
+    func addAny(_ newTracks: [Track], toPlaylist id: UUID) {
+        addRemoteTracks(newTracks)
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let existing = Set(playlists[index].trackIDs)
+        playlists[index].trackIDs.append(contentsOf: newTracks.map(\.id).filter { !existing.contains($0) })
+        save()
+    }
+
+    @discardableResult
+    func createPlaylist(named name: String, adding newTracks: [Track]) -> Playlist {
+        addRemoteTracks(newTracks)
+        return createPlaylist(named: name, trackIDs: newTracks.map(\.id))
+    }
+
+    // MARK: - 我喜欢的音乐
+
+    var favoritesPlaylist: Playlist? { playlists.first { $0.isFavorites == true } }
+
+    func isFavorite(_ trackID: UUID) -> Bool { favoritesPlaylist?.trackIDs.contains(trackID) ?? false }
+
+    func setFavorite(_ track: Track, _ liked: Bool) {
+        if liked { addRemoteTracks([track]) }
+        var index = playlists.firstIndex { $0.isFavorites == true }
+        if index == nil {
+            guard liked else { return }
+            playlists.insert(Playlist(name: "我喜欢的音乐", trackIDs: [], isFavorites: true), at: 0)
+            index = 0
+        }
+        guard let i = index else { return }
+        if liked {
+            if !playlists[i].trackIDs.contains(track.id) { playlists[i].trackIDs.insert(track.id, at: 0) }
+        } else {
+            playlists[i].trackIDs.removeAll { $0 == track.id }
+        }
+        save()
     }
 
     func playlist(withID id: UUID) -> Playlist? {
@@ -273,6 +326,7 @@ final class LibraryStore: TrackURLResolving {
         var version: Int = 1
         var tracks: [Track]
         var playlists: [Playlist]
+        var remoteTracks: [Track]? = nil
     }
 
     private func load() {
@@ -281,6 +335,10 @@ final class LibraryStore: TrackURLResolving {
             let file = try JSONDecoder().decode(LibraryFile.self, from: data)
             tracks = file.tracks
             playlists = file.playlists
+            for track in file.remoteTracks ?? [] {
+                remoteTracks[track.id] = track
+                RemoteArtwork.register(track)
+            }
             rebuildIndexes()
         } catch {
             lastError = "资料库文件损坏，已重新开始。"
@@ -292,7 +350,10 @@ final class LibraryStore: TrackURLResolving {
     }
 
     private func save() {
-        let file = LibraryFile(tracks: tracks, playlists: playlists)
+        // Only online songs some playlist still holds are kept.
+        let referenced = Set(playlists.flatMap(\.trackIDs))
+        let keptRemote = remoteTracks.values.filter { referenced.contains($0.id) }
+        let file = LibraryFile(tracks: tracks, playlists: playlists, remoteTracks: keptRemote)
         guard let data = try? JSONEncoder().encode(file) else { return }
         let url = fileURL
         let writer = self.writer

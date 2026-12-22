@@ -15,18 +15,35 @@ struct SettingsView: View {
     @State private var showLogin = false
     @State private var notice: String?
     @State private var isImporting = false
+    @State private var loginSource: String?
+    @State private var deepLink: SettingsDeepLink?
+    @Environment(UIState.self) private var ui
+
+    /// Platforms that can sign in but have no saved account yet.
+    private var signedOutPlatforms: [PlatformSource] {
+        plugins.platformSources.filter { $0.canLogin && $0.mode != .disabled && accounts.accounts(for: $0.id).isEmpty }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if !accounts.accounts.isEmpty {
+                if !accounts.accounts.isEmpty || !signedOutPlatforms.isEmpty {
                     Section {
                         ForEach(accounts.sortedAccounts) { account in
                             AccountCardView(account: account, source: plugins.platform(account.sourceID))
                                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
+                                .contentShape(Rectangle())
                                 .onTapGesture { selectedAccount = account }
+                        }
+                        ForEach(signedOutPlatforms) { source in
+                            SignedOutCardView(source: source)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .contentShape(Rectangle())
+                                .onTapGesture { loginSource = source.id }
                         }
                     } header: {
                         Text("账号管理")
@@ -96,6 +113,30 @@ struct SettingsView: View {
             .sheet(isPresented: $showLogin) {
                 LoginPlatformPicker()
             }
+            .sheet(item: Binding(get: { loginSource.map(SettingsLoginTarget.init) }, set: { loginSource = $0?.id })) { target in
+                NavigationStack {
+                    LoginView(sourceID: target.id, onFinished: { loginSource = nil })
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("关闭") { loginSource = nil } }
+                        }
+                }
+                .pluginUIPresenter(level: 2)
+                #if os(macOS)
+                .frame(minWidth: 420, minHeight: 540)
+                #endif
+            }
+            .navigationDestination(item: $deepLink) { link in
+                switch link {
+                case .pluginSources: PluginSourcesView()
+                case .plugins: PluginsView()
+                }
+            }
+            .onAppear {
+                if let link = ui.settingsDeepLink {
+                    ui.settingsDeepLink = nil
+                    deepLink = link
+                }
+            }
             .confirmationDialog(selectedAccount.map { "\($0.nickname)" } ?? "", isPresented: Binding(
                 get: { selectedAccount != nil }, set: { if !$0 { selectedAccount = nil } }
             ), titleVisibility: .visible) {
@@ -103,6 +144,7 @@ struct SettingsView: View {
                     if !account.isActive {
                         Button("切换到这个账号") { Task { await accounts.activate(account.id) } }
                     }
+                    Button("登录其他账号") { loginSource = account.sourceID }
                     Button("刷新会员状态") { Task { await accounts.refreshMembership(account.id) } }
                     Button("退出登录", role: .destructive) { Task { await accounts.logout(account.id) } }
                 }
@@ -146,6 +188,46 @@ struct SettingsView: View {
                 notice = error.localizedDescription
             }
         }
+    }
+}
+
+private struct SettingsLoginTarget: Identifiable {
+    let id: String
+}
+
+/// Card for a platform that can sign in but has no account yet.
+@MainActor
+struct SignedOutCardView: View {
+    let source: PlatformSource
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().fill(.white.opacity(0.25))
+                Image(systemName: "person.fill").font(.system(size: 22)).foregroundStyle(.white)
+            }
+            .frame(width: 52, height: 52)
+            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    SourceMarkView(source: source, size: 17, color: .white)
+                    Text(source.name).font(.headline).foregroundStyle(.white)
+                }
+                Text("未登录 · 点按登录")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").foregroundStyle(.white.opacity(0.8))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(PlatformStyle.cardGradient(for: source))
+                .opacity(0.75)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
     }
 }
 

@@ -32,6 +32,28 @@ struct RootView: View {
                 .frame(minWidth: 520, minHeight: 640)
                 #endif
         }
+        .sheet(item: Binding(get: { ui.loginSourceID.map(LoginTarget.init) }, set: { ui.loginSourceID = $0?.id })) { target in
+            NavigationStack {
+                LoginView(sourceID: target.id, onFinished: { ui.loginSourceID = nil })
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { ui.loginSourceID = nil } }
+                    }
+            }
+            .pluginUIPresenter(level: 1)
+            #if os(macOS)
+            .frame(minWidth: 420, minHeight: 540)
+            #endif
+        }
+        .sheet(item: Binding(get: { ui.collectTracks.map(CollectTarget.init) }, set: { ui.collectTracks = $0?.tracks })) { target in
+            CollectSheet(tracks: target.tracks)
+                .environment(library)
+        }
+        .sheet(item: Binding(get: { ui.commentsTrack }, set: { ui.commentsTrack = $0 })) { track in
+            CommentsView(track: track)
+                .environment(ui)
+                .environment(player)
+                .environment(library)
+        }
         .task { await PluginManager.shared.bootstrap() }
         .fileImporter(
             isPresented: $ui.isImporterPresented,
@@ -118,6 +140,15 @@ struct RootView: View {
         }
         ui.playlistPrompt = nil
     }
+}
+
+private struct LoginTarget: Identifiable {
+    let id: String
+}
+
+private struct CollectTarget: Identifiable {
+    let tracks: [Track]
+    var id: String { tracks.map(\.id.uuidString).joined(separator: ",") }
 }
 
 /// Small banner shown while files are being imported.

@@ -18,6 +18,7 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showLyricsImporter = false
     @State private var dragOffset: CGFloat = 0
+    @State private var likes = LikeStore.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -40,6 +41,9 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.white)
         .offset(y: dragOffset)
+        .task(id: player.currentTrack?.remote?.sourceID) {
+            if let source = player.currentTrack?.remote?.sourceID { await likes.ensureLoaded(source) }
+        }
         .task(id: player.currentTrack?.id) {
             guard let id = player.currentTrack?.id else { return }
             let colors = await ArtworkColorExtractor.palette(for: id)
@@ -95,7 +99,8 @@ struct NowPlayingView: View {
                 Button("播放队列", systemImage: "list.bullet") { showQueue = true }
                 Button("导入歌词…", systemImage: "text.quote") { showLyricsImporter = true }
                 if let track = player.currentTrack {
-                    AddToPlaylistMenu(trackIDs: [track.id])
+                    Button("收藏到歌单…", systemImage: "text.badge.plus") { ui.collectTracks = [track] }
+                    Button("查看评论", systemImage: "text.bubble") { ui.commentsTrack = track }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -198,8 +203,20 @@ struct NowPlayingView: View {
             }
             Spacer()
             if let track = player.currentTrack {
+                let liked = likes.isLiked(track, library: library)
+                Button {
+                    Task { await likes.toggle(track, library: library) }
+                } label: {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.title3)
+                        .foregroundStyle(liked ? Color(red: 1, green: 0.42, blue: 0.6) : .white)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(liked ? "取消喜欢" : "喜欢")
                 Menu {
-                    AddToPlaylistMenu(trackIDs: [track.id])
+                    Button("收藏到歌单…", systemImage: "text.badge.plus") { ui.collectTracks = [track] }
                     Button("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") {
                         player.playNext([track])
                     }
@@ -227,6 +244,17 @@ struct NowPlayingView: View {
                     .contentShape(Rectangle())
             }
             .help("歌词")
+            Spacer()
+            Button {
+                if let track = player.currentTrack { ui.commentsTrack = track }
+            } label: {
+                Image(systemName: "text.bubble")
+                    .font(.title3)
+                    .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .help("评论")
+            .disabled(player.currentTrack == nil)
             Spacer()
             Button {
                 showQueue = true

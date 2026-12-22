@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 struct SplitLibraryView: View {
     @Environment(LibraryStore.self) private var library
-    @State private var selection: SidebarItem? = .songs
+    @State private var selection: SidebarItem? = .home
 
     var body: some View {
         NavigationSplitView {
@@ -13,9 +13,8 @@ struct SplitLibraryView: View {
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
                 #endif
         } detail: {
-            NavigationStack {
+            RoutedNavigationStack {
                 detail
-                    .libraryDestinations()
             }
             .id(selection)
             .miniPlayerInset()
@@ -24,7 +23,8 @@ struct SplitLibraryView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch selection ?? .songs {
+        switch selection ?? .home {
+        case .home: HomeView()
         case .songs: SongsView()
         case .albums: AlbumsView()
         case .artists: ArtistsView()
@@ -43,16 +43,19 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $selection) {
+            Section("在线") {
+                Label("主页", systemImage: "house").tag(SidebarItem.home)
+                Label("搜索", systemImage: "magnifyingglass").tag(SidebarItem.search)
+            }
             Section("资料库") {
                 Label("歌曲", systemImage: "music.note").tag(SidebarItem.songs)
                 Label("专辑", systemImage: "square.stack").tag(SidebarItem.albums)
                 Label("艺人", systemImage: "music.mic").tag(SidebarItem.artists)
-                Label("搜索", systemImage: "magnifyingglass").tag(SidebarItem.search)
             }
             Section("歌单") {
                 Label("全部歌单", systemImage: "music.note.list").tag(SidebarItem.playlists)
                 ForEach(library.playlists) { playlist in
-                    Label(playlist.name, systemImage: "music.note.list")
+                    Label(playlist.name, systemImage: playlist.isFavorites == true ? "heart" : "music.note.list")
                         .tag(SidebarItem.playlist(playlist.id))
                         .contextMenu {
                             Button("重命名…") { ui.promptRename(playlist) }
@@ -89,23 +92,18 @@ struct SidebarView: View {
 struct PhoneTabView: View {
     var body: some View {
         TabView {
-            tab { SongsView() }
-                .tabItem { Label("歌曲", systemImage: "music.note") }
-            tab { AlbumsView() }
-                .tabItem { Label("专辑", systemImage: "square.stack") }
-            tab { ArtistsView() }
-                .tabItem { Label("艺人", systemImage: "music.mic") }
-            tab { PlaylistsView() }
-                .tabItem { Label("歌单", systemImage: "music.note.list") }
+            tab { HomeView() }
+                .tabItem { Label("主页", systemImage: "house.fill") }
+            tab { LibraryHubView() }
+                .tabItem { Label("资料库", systemImage: "music.note.house") }
             tab { SearchView() }
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
         }
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack {
+        RoutedNavigationStack {
             content()
-                .libraryDestinations()
                 .toolbar {
                     #if os(iOS)
                     ToolbarItem(placement: .topBarLeading) { SettingsToolbarButton() }
@@ -115,6 +113,60 @@ struct PhoneTabView: View {
                 }
         }
         .miniPlayerInset()
+    }
+}
+
+/// 资料库 tab on iPhone: the local library's sections and playlists.
+@MainActor
+struct LibraryHubView: View {
+    @Environment(LibraryStore.self) private var library
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { SongsView() } label: { hubRow("歌曲", "music.note", library.tracks.count) }
+                NavigationLink { AlbumsView() } label: { hubRow("专辑", "square.stack", library.albums.count) }
+                NavigationLink { ArtistsView() } label: { hubRow("艺人", "music.mic", library.artists.count) }
+                NavigationLink { PlaylistsView() } label: { hubRow("歌单", "music.note.list", library.playlists.count) }
+            }
+            if !library.playlists.isEmpty {
+                Section("我的歌单") {
+                    ForEach(library.playlists) { playlist in
+                        NavigationLink(value: PlaylistRoute(id: playlist.id)) {
+                            HStack(spacing: 12) {
+                                ArtworkView(trackID: library.tracks(in: playlist).first?.id, cornerRadius: 6, pixelSize: 120)
+                                    .frame(width: 44, height: 44)
+                                VStack(alignment: .leading) {
+                                    Text(playlist.name)
+                                    Text("\(playlist.trackIDs.count) 首").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("资料库")
+        .toolbar {
+            ToolbarItem {
+                Menu {
+                    Button("导入音乐…", systemImage: "square.and.arrow.down") { ui.isImporterPresented = true }
+                    Button("新建歌单…", systemImage: "plus") { ui.promptNewPlaylist() }
+                } label: {
+                    Label("添加", systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    private func hubRow(_ title: String, _ symbol: String, _ count: Int) -> some View {
+        HStack {
+            Image(systemName: symbol).foregroundStyle(Color.accentColor).frame(width: 28)
+            Text(title)
+            Spacer()
+            Text("\(count)").foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -128,6 +180,7 @@ extension View {
             .navigationDestination(for: AlbumRoute.self) { AlbumDetailView(albumID: $0.id) }
             .navigationDestination(for: ArtistRoute.self) { ArtistDetailView(artistName: $0.name) }
             .navigationDestination(for: PlaylistRoute.self) { PlaylistDetailView(playlistID: $0.id) }
+            .onlineDestinations()
     }
 
     /// Pins the mini player above the bottom edge (and above the tab bar).

@@ -9,6 +9,25 @@ final class UIState {
     var isImporterPresented = false
     var showSettings = false
 
+    /// Presents the sign-in sheet for a platform (from 主页, detail pages, settings).
+    var loginSourceID: String?
+    /// Songs waiting for the 收藏到歌单 sheet.
+    var collectTracks: [Track]?
+    /// Song whose comments are shown.
+    var commentsTrack: Track?
+    /// Page to open when 设置 appears.
+    var settingsDeepLink: SettingsDeepLink?
+
+    func openPluginSources() {
+        settingsDeepLink = .pluginSources
+        showSettings = true
+    }
+
+    func openPlugins() {
+        settingsDeepLink = .plugins
+        showSettings = true
+    }
+
     /// Pending "new playlist" / "rename playlist" prompt.
     var playlistPrompt: PlaylistPrompt?
     var playlistPromptName = ""
@@ -25,6 +44,11 @@ final class UIState {
         playlistPromptName = playlist.name
         playlistPrompt = .rename(playlist.id)
     }
+}
+
+enum SettingsDeepLink: Hashable {
+    case pluginSources
+    case plugins
 }
 
 enum PlaylistPrompt: Equatable {
@@ -45,6 +69,7 @@ struct ArtistRoute: Hashable { let name: String }
 struct PlaylistRoute: Hashable { let id: UUID }
 
 enum SidebarItem: Hashable {
+    case home
     case songs
     case albums
     case artists

@@ -74,6 +74,11 @@ struct TrackContextMenu: View {
         Button("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([track]) }
         Button("添加到播放队列", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([track]) }
         AddToPlaylistMenu(trackIDs: [track.id])
+        Button("收藏到歌单…", systemImage: "text.badge.plus") { ui.collectTracks = [track] }
+        Button(library.isFavorite(track.id) ? "取消喜欢" : "喜欢", systemImage: library.isFavorite(track.id) ? "heart.slash" : "heart") {
+            Task { await LikeStore.shared.toggle(track, library: library) }
+        }
+        Button("查看评论", systemImage: "text.bubble") { ui.commentsTrack = track }
         Divider()
         if let removeFromPlaylist {
             Button("从歌单中移除", systemImage: "minus.circle") { removeFromPlaylist() }

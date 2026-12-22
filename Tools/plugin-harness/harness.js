@@ -127,10 +127,66 @@ function invoke(id, cap, member, args, timeout = 25000) {
     ctx.__coda_invoke(id, cap, member, JSON.stringify(args), (ok, payload) => { clearTimeout(t); ok ? res(JSON.parse(payload)) : rej(JSON.parse(payload)); });
   });
 }
+// `node harness.js <dir> probe`: calls the browsing members a home page uses,
+// without any login, and prints what each returns.
+function summarize(v) {
+  if (Array.isArray(v)) return `array(${v.length}) ` + v.slice(0, 2).map(x => JSON.stringify(x && (x.song || x)).slice(0, 140)).join(' | ');
+  if (v && typeof v === 'object') return '{' + Object.entries(v).map(([k, x]) => k + ':' + (Array.isArray(x) ? `[${x.length}]` : typeof x === 'object' && x ? '{..}' : JSON.stringify(x))).join(', ').slice(0, 300) + '}';
+  return JSON.stringify(v);
+}
+async function call(id, cap, m, args) {
+  const t = Date.now();
+  try { const v = await invoke(id, cap, m, args, 25000); console.log(`  OK  ${cap}.${m} (${Date.now() - t}ms): ${summarize(v)}`); return v; }
+  catch (e) { console.log(`  ERR ${cap}.${m}: ${JSON.stringify(e).slice(0, 200)}`); return null; }
+}
+async function probe() {
+  for (const id of registered) {
+    const d = JSON.parse(ctx.__coda_describe(id));
+    for (const [cap, v] of Object.entries(d.caps)) console.log(` ${cap}: fns=${v.functions.join(',')} consts=${JSON.stringify(v.constants).slice(0, 600)}`);
+    const has = (c, m) => d.caps[c] && d.caps[c].functions.includes(m);
+    const plan = [
+      ['coda.home@1', 'getHomeFeed', [false]], ['coda.home@1', 'getHomeSongs', [0]], ['coda.home@1', 'getListeningScenes', []],
+      ['recommendations@1', 'getDailySongs', []], ['recommendations@1', 'getRecommendedSongs', []], ['recommendations@1', 'getPersonalFm', []],
+      ['recommendations@1', 'getRecommendedCollections', [12]],
+      ['explore@1', 'getShelves', []],
+      ['coda.charts@1', 'getToplists', []],
+      ['coda.browse@1', 'getNewAlbums', [12, 0]], ['coda.browse@1', 'getTopArtists', [12]], ['coda.browse@1', 'getDailyCollections', []],
+      ['coda.browse@1', 'getRadarPlaylists', []], ['coda.browse@1', 'getCategoryPlaylists', ['全部', 'hot', 12, 0]],
+      ['coda.browse@1', 'getHighQualityPlaylists', ['全部', 12, 0]],
+      ['library@1', 'getUserPlaylists', []], ['library@1', 'getLikedSongs', []],
+    ];
+    const got = {};
+    for (const [c, m, a] of plan) if (has(c, m)) got[c + '.' + m] = await call(id, c, m, a);
+    const shelves = got['explore@1.getShelves'] || (d.caps['explore@1'] && d.caps['explore@1'].constants.shelves) || [];
+    if (shelves[0] && has('explore@1', 'getSectionItems')) await call(id, 'explore@1', 'getSectionItems', [shelves[0].id, 0, 6]);
+    const charts = got['coda.charts@1.getToplists'];
+    if (charts && charts[0]) {
+      if (has('coda.charts@1', 'getToplistPreview')) await call(id, 'coda.charts@1', 'getToplistPreview', [charts[0]]);
+      if (has('catalog@1', 'getPlaylistDetail')) await call(id, 'catalog@1', 'getPlaylistDetail', [charts[0]]);
+    }
+    const lists = got['recommendations@1.getRecommendedCollections'] || [];
+    if (lists[0] && has('catalog@1', 'getPlaylistDetail')) await call(id, 'catalog@1', 'getPlaylistDetail', [lists[0]]);
+    const albums = got['coda.browse@1.getNewAlbums'] || [];
+    if (albums[0] && has('catalog@1', 'getAlbumDetail')) await call(id, 'catalog@1', 'getAlbumDetail', [albums[0]]);
+    let song = null, artist = null;
+    if (has('search@1', 'searchSongs')) { const p = await call(id, 'search@1', 'searchSongs', ['周杰伦', 3, 0]); song = p && p.items && p.items[0]; }
+    if (has('search@1', 'searchArtists')) { const p = await call(id, 'search@1', 'searchArtists', ['周杰伦', 3, 0]); artist = p && p.items && p.items[0]; }
+    if (has('search@1', 'searchAlbums')) await call(id, 'search@1', 'searchAlbums', ['范特西', 3, 0]);
+    if (has('search@1', 'searchPlaylists')) await call(id, 'search@1', 'searchPlaylists', ['华语', 3, 0]);
+    if (artist) {
+      if (has('catalog@1', 'getArtistDetail')) await call(id, 'catalog@1', 'getArtistDetail', [artist]);
+      if (has('catalog@1', 'getArtistAlbums')) await call(id, 'catalog@1', 'getArtistAlbums', [artist, 6, 0]);
+      if (has('catalog@1', 'getArtistTracks')) await call(id, 'catalog@1', 'getArtistTracks', [artist, 6, 0]);
+    }
+    if (song && has('coda.comments@1', 'getComments')) await call(id, 'coda.comments@1', 'getComments', [song, 'hot', 0, 5]);
+  }
+}
 (async () => {
   const t0 = Date.now();
   await new Promise((res, rej) => ctx.__coda_activate((ok, p) => ok ? res() : rej(JSON.parse(p))));
   console.log(`activate ok in ${Date.now() - t0}ms; registered ${registered}`);
+  if (process.argv[3] === 'probe') { await probe(); process.exit(0); }
+  if (process.argv[3] === 'eval') { const id = registered[0]; const f = new Function('invoke', 'id', 'return (async () => {' + process.argv[4] + '})()'); try { console.log(JSON.stringify(await f(invoke, id), null, 1).slice(0, +(process.env.MAX || 4000))); } catch (e) { console.log('ERR', JSON.stringify(e)); } process.exit(0); }
   for (const id of registered) {
     const d = JSON.parse(ctx.__coda_describe(id));
     console.log(' caps:', Object.entries(d.caps).map(([k, v]) => `${k}(${v.functions.length})`).join(' '));
