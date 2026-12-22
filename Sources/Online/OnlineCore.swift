@@ -250,7 +250,7 @@ extension PlayerService {
 
 // MARK: - Matching a song on another platform
 
-enum SongMatcher {
+enum CrossPlatformMatcher {
     private static func normalize(_ s: String) -> String {
         var t = s.lowercased()
         for (open, close) in [("(", ")"), ("（", "）"), ("[", "]"), ("【", "】")] {
@@ -397,7 +397,7 @@ enum CollectService {
         var songs: [JSONValue] = []
         var missing: [String] = []
         for track in tracks {
-            if let match = try? await SongMatcher.match(track, on: playlist.sourceID) {
+            if let match = try? await CrossPlatformMatcher.match(track, on: playlist.sourceID) {
                 songs.append(match.pluginShape)
             } else {
                 missing.append(track.title)

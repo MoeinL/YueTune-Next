@@ -229,7 +229,7 @@ struct CommentsView: View {
         do {
             var resolved = matched[target]
             if resolved == nil {
-                resolved = try await SongMatcher.match(track, on: target)
+                resolved = try await CrossPlatformMatcher.match(track, on: target)
                 if let resolved { matched[target] = resolved }
             }
             guard target == sourceID else { return }
