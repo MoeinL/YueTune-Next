@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (macos-latest; macos-15-intel when Apple Silicon runners are out of capacity)"
+        required: false
+        default: macos-latest
 
 permissions:
   contents: write
@@ -19,7 +24,7 @@ env:
 jobs:
   build:
     name: Build unsigned iOS IPA + macOS app
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 45
 
     steps:
