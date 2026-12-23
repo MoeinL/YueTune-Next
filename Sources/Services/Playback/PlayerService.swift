@@ -515,7 +515,18 @@ final class PlayerService {
         let entryID = entry.id
         let track = entry.track
         preloadTask = Task { [weak self] in
-            guard let url = try? await resolver.playableURL(for: track), !Task.isCancelled, let self else { return }
+            let resolved: URL
+            do {
+                resolved = try await resolver.playableURL(for: track)
+            } catch {
+                if !Task.isCancelled {
+                    AppLog.shared.add(.warn, LogCategory.playback, "预加载下一首失败 “\(track.title)”：\(error.localizedDescription)")
+                    self?.preloadTask = nil
+                }
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            let url = resolved
             guard self.currentItem === current, self.preloadedItem == nil, let index = self.currentIndex,
                   let next = self.naturalNextIndex(after: index), self.queue[next].id == entryID else { return }
             let item = AVPlayerItem(asset: AVURLAsset(url: url))
@@ -588,12 +599,13 @@ final class PlayerService {
         // With `.none` the player stays on the item at its end, and
         // `handleItemDidEnd` rewinds it for repeat-one.
         player.actionAtItemEnd = repeatMode == .one ? .none : .advance
+        updateAutoAdvance()
     }
 
     // MARK: - Observation
 
     private func observePlayer() {
-        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 self?.handleTick(time)
@@ -696,11 +708,23 @@ final class PlayerService {
             publishNowPlaying()
             return
         }
+        // AutoMix holds the queue: advance ourselves.
+        if autoMixHandleNaturalEnd() { return }
         // An online song that was not resolved in time: advance and resolve now.
         if preloadedItem == nil, let index = currentIndex, let next = naturalNextIndex(after: index),
            queue[next].track.isRemote {
             currentIndex = next
             loadCurrent(autoplay: true)
+            return
+        }
+        if player.actionAtItemEnd == .pause {
+            // AutoMix paused at the end with nothing queued: behave like the end of the queue.
+            if let index = currentIndex, let next = naturalNextIndex(after: index) {
+                currentIndex = next
+                loadCurrent(autoplay: true)
+            } else {
+                loadCurrent(autoplay: false)
+            }
             return
         }
         // Other modes: AVQueuePlayer advances to `preloadedItem` (or empties),
@@ -790,12 +814,20 @@ struct AutoMixState {
     struct Active {
         var plan: TransitionPlan
         var tail: OutgoingTail
+        var mode: AutoMixMode
+        /// Wall clock of the ramp (reset when the incoming song really starts / resumes).
         var resumedAt: Date
+        var firedAt: Date
         var elapsedBefore: Double = 0
         var paused = false
         var tailStopped = false
+        /// `true` once the incoming song is actually playing (ramp clock running).
+        var audible = false
+        /// Incoming start position still to apply with `player.seek` after the hand-off.
+        var pendingIncomingSeek: Double?
         var timer: Timer?
-        var token: UUID
+        var outgoingTitle: String
+        var incomingTitle: String
     }
 
     /// Item the plan / analyses belong to.
@@ -804,17 +836,40 @@ struct AutoMixState {
     /// How many of the two analyses the plan used (re-planned when more arrive).
     var planQuality = -1
     var armed = false
+    var mode: AutoMixMode = .crossfade
     var preparedTail: OutgoingTail?
     var preSeekedItem: AVPlayerItem?
-    var triggerToken: UUID?
+    /// Fire attempts deferred because the stream tail was still buffering.
+    var tailWaitStarted: Date?
     var skippedItem: ObjectIdentifier?
     var analysisRequested: Set<String> = []
     var lateRequestItem: ObjectIdentifier?
+    var preloadRetryItem: ObjectIdentifier?
+    /// One log line per reason per song.
+    var logItem: ObjectIdentifier?
+    var logged: Set<String> = []
+    var lastTickTime: Double?
     var active: Active?
 }
 
 extension PlayerService {
     private var autoMixSettings: AutoMixSettings { AutoMixPreferences.shared.settings }
+
+    /// Logs `message` once per song for `key` (avoids flooding at 10 Hz).
+    private func mixLogOnce(_ key: String, _ message: String, level: LogEntry.Level = .info) {
+        let item = currentItem.map { ObjectIdentifier($0) }
+        if mix.logItem != item {
+            mix.logItem = item
+            mix.logged = []
+        }
+        guard !mix.logged.contains(key) else { return }
+        mix.logged.insert(key)
+        AppLog.shared.add(level, LogCategory.playback, message)
+    }
+
+    private func mixLog(_ message: String, level: LogEntry.Level = .info) {
+        AppLog.shared.add(level, LogCategory.playback, message)
+    }
 
     /// Local playable file of the current song (local, downloaded, decrypted or cached stream).
     private func outgoingFileURL() -> URL? {
@@ -829,6 +884,34 @@ extension PlayerService {
     private var preloadedEntry: QueueEntry? {
         guard let id = preloadedEntryID else { return nil }
         return queue.first { $0.id == id }
+    }
+
+    /// Best known length of the current song (item, else metadata / plugin).
+    var autoMixDuration: Double? {
+        let item = player.currentItem.map { CMTimeGetSeconds($0.duration) }
+        return AutoMixTiming.resolvedDuration(item: item, metadata: duration > 0 ? duration : currentTrack?.duration)
+    }
+
+    private func autoMixGateInput(duration: Double?) -> AutoMixGateInput {
+        let settings = autoMixSettings
+        return AutoMixGateInput(enabled: settings.enabled, onlyInCollections: settings.onlyInCollections,
+                                isCollection: queueContext == .collection, repeatOne: repeatMode == .one,
+                                hasNextInQueue: currentIndex.flatMap { naturalNextIndex(after: $0) } != nil,
+                                duration: duration)
+    }
+
+    /// With AutoMix on (and allowed for this queue) the queue player pauses at the
+    /// end of a song instead of advancing by itself, so the switch is ours.
+    func updateAutoAdvance() {
+        let want: AVPlayer.ActionAtItemEnd
+        if repeatMode == .one {
+            want = .none
+        } else if AutoMixGate.blockReason(autoMixGateInput(duration: autoMixDuration ?? 60)) == nil {
+            want = .pause
+        } else {
+            want = .advance
+        }
+        if player.actionAtItemEnd != want { player.actionAtItemEnd = want }
     }
 
     /// Starts background analysis of the current and the next song when their files are local.
@@ -852,59 +935,107 @@ extension PlayerService {
         }
     }
 
+    /// Runs on every periodic time tick (0.1 s): plans, arms and fires the transition.
     func autoMixTick() {
-        let settings = autoMixSettings
-        guard settings.enabled, mix.active == nil, isPlaying, repeatMode != .one,
-              let item = currentItem, let track = currentTrack, duration > 8 else { return }
-        if settings.onlyInCollections && queueContext != .collection { return }
+        updateAutoAdvance()
+        guard mix.active == nil, isPlaying, !isSeeking, let item = currentItem, let track = currentTrack else { return }
         let id = ObjectIdentifier(item)
+        let now = playbackTime()
+        // A jump backwards (re-buffer, external seek) re-plans an armed transition.
+        if let last = mix.lastTickTime, now < last - 2, mix.armed {
+            mixLog(String(format: "automix: re-planning after time jump %.1fs → %.1fs", last, now))
+            cancelAutoMixArm()
+            mix.skippedItem = nil
+        }
+        mix.lastTickTime = now
+
+        let total = autoMixDuration
+        let remaining = (total ?? .infinity) - now
+        if let reason = AutoMixGate.blockReason(autoMixGateInput(duration: total)) {
+            if autoMixSettings.enabled, remaining < AutoMixTiming.planWindow {
+                mixLogOnce("gate:" + reason, "automix: skipped because \(reason) “\(track.title)”")
+            }
+            return
+        }
+        guard let total else { return }
         if mix.skippedItem == id { return }
-        let remaining = duration - currentTime
+        guard remaining < AutoMixTiming.planWindow else { return }
+
         if mix.plannedItem != id && mix.lateRequestItem != id && remaining < 40 {
             // Streams may have finished caching by now.
             mix.lateRequestItem = id
             requestAutoMixAnalyses()
         }
-        guard let next = preloadedItem, next.status == .readyToPlay, let nextEntry = preloadedEntry else { return }
 
+        // The next song must be in the queue player (online songs are resolved ahead).
+        guard let next = preloadedItem, let nextEntry = preloadedEntry else {
+            if preloadTask == nil || preloadTask?.isCancelled == true || remaining < 30, mix.preloadRetryItem != id {
+                mix.preloadRetryItem = id
+                mixLog("automix: next song not ready yet, retrying preload “\(track.title)”")
+                preloadNext()
+            } else {
+                mixLogOnce("wait-next", "automix: waiting for the next song to resolve “\(track.title)”")
+            }
+            return
+        }
+        if next.status == .failed {
+            mixLogOnce("next-failed", "automix: skipped because next item failed to load: \(next.error?.localizedDescription ?? "unknown")", level: .warn)
+            mix.skippedItem = id
+            return
+        }
+
+        // Plan (and re-plan while analyses arrive, until armed).
         let store = AutoMixAnalysisStore.shared
-        if !mix.armed && remaining < 30 {
+        if !mix.armed {
             let outA = store.cached(AutoMixAnalysisStore.key(for: track))
             let inA = store.cached(AutoMixAnalysisStore.key(for: nextEntry.track))
             let quality = (outA != nil ? 1 : 0) + (inA != nil ? 1 : 0)
             if mix.plannedItem != id || quality > mix.planQuality {
-                let nextLength: Double? = {
-                    let d = next.duration.seconds
-                    if d.isFinite, d > 0 { return d }
-                    return nextEntry.track.duration > 0 ? nextEntry.track.duration : nil
-                }()
-                mix.plan = TransitionPlanner.plan(outgoingDuration: duration, outgoing: outA, incoming: inA,
-                                                  incomingDuration: nextLength, settings: settings,
+                let nextLength = AutoMixTiming.resolvedDuration(item: CMTimeGetSeconds(next.duration),
+                                                                metadata: nextEntry.track.duration)
+                mix.plan = TransitionPlanner.plan(outgoingDuration: total, outgoing: outA, incoming: inA,
+                                                  incomingDuration: nextLength, settings: autoMixSettings,
                                                   canStretch: outgoingFileURL() != nil)
                 mix.plannedItem = id
                 mix.planQuality = quality
+                if mix.plan == nil {
+                    mixLogOnce("noplan", String(format: "automix: skipped because no transition fits (duration %.1fs)", total))
+                    mix.skippedItem = id
+                    return
+                }
             }
         }
-        guard !mix.armed, mix.plannedItem == id, let plan = mix.plan else { return }
-        let lead = plan.outgoingStart - currentTime
-        guard lead <= 3 else { return }
-        if lead < -0.5 {
-            // Seeked past the transition point: let gapless playback finish this song.
-            mix.skippedItem = id
-            AppLog.shared.add(.info, LogCategory.playback, "AutoMix 跳过 “\(track.title)”：已越过过渡起点")
+        guard mix.plannedItem == id, let plan = mix.plan else { return }
+
+        switch AutoMixTiming.decide(currentTime: now, triggerAt: plan.outgoingStart, planned: plan.duration,
+                                    duration: total, armed: mix.armed) {
+        case .wait:
             return
+        case .arm:
+            armAutoMix(plan, next: next, itemID: id, total: total)
+        case .fire(let overlap):
+            fireAutoMix(overlap: overlap, position: now, total: total)
+        case .missed:
+            cancelAutoMixArm()
+            mix.skippedItem = id
+            mixLog(String(format: "automix: skipped because too close to the end (at %.1fs of %.1fs) “%@”", now, total, track.title))
         }
-        armAutoMix(plan, next: next, itemID: id)
     }
 
-    private func armAutoMix(_ plan: TransitionPlan, next: AVPlayerItem, itemID: ObjectIdentifier) {
+    private func armAutoMix(_ plan: TransitionPlan, next: AVPlayerItem, itemID: ObjectIdentifier, total: Double) {
         mix.armed = true
         var plan = plan
         let tail: OutgoingTail
-        if let file = outgoingFileURL(), let engineTail = EngineTail(url: file, maxSeconds: plan.duration * 1.1 + 1) {
+        let mode: AutoMixMode
+        var why: String
+        if let file = outgoingFileURL(), let engineTail = EngineTail(url: file, maxSeconds: plan.duration * 1.1 + 4) {
             tail = engineTail
+            mode = .full
+            why = "local file"
         } else if let item = currentItem, let url = itemPlayableURLs[ObjectIdentifier(item)] {
             tail = PlayerTail(url: url, preparedAt: plan.outgoingStart)
+            mode = .crossfade
+            why = url.isFileURL ? "file, audio engine unavailable" : "streaming, not cached"
             plan.outgoingRate = 1
             plan.rateRamp = 0
             plan.filterSweep = false
@@ -914,81 +1045,108 @@ extension PlayerService {
             }
         } else {
             mix.skippedItem = itemID
+            mixLog("automix: skipped because the current song has no playable URL for the outgoing tail", level: .warn)
             return
         }
+        if !plan.reason.isEmpty { why += ", " + plan.reason }
         mix.plan = plan
+        mix.mode = mode
         mix.preparedTail = tail
-        if plan.incomingStart > 0.02 {
+        mix.tailWaitStarted = nil
+        // AVPlayerItem.seek throws before readyToPlay; otherwise the seek happens after the hand-off.
+        if plan.incomingStart > 0.02, next.status == .readyToPlay {
             next.seek(to: CMTime(seconds: plan.incomingStart, preferredTimescale: 44_100),
                       toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
             mix.preSeekedItem = next
         }
-        scheduleAutoMixTrigger()
+        mixLog(String(format: "automix: armed at %.1fs (mode=%@, %@; overlap %.1fs, song %.1fs, next item %@) “%@”",
+                      plan.outgoingStart, mode.rawValue, why, plan.duration, total,
+                      next.status == .readyToPlay ? "ready" : "loading", currentTrack?.title ?? ""))
     }
 
-    private func scheduleAutoMixTrigger() {
-        guard let plan = mix.plan else { return }
-        let token = UUID()
-        mix.triggerToken = token
-        let delay = max(0, plan.outgoingStart - playbackTime())
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.fireAutoMix(token) }
-        }
-    }
-
-    private func fireAutoMix(_ token: UUID) {
-        guard mix.triggerToken == token, mix.active == nil, let plan = mix.plan, let tail = mix.preparedTail,
+    private func fireAutoMix(overlap: Double, position pos: Double, total: Double) {
+        guard mix.active == nil, var plan = mix.plan, let tail = mix.preparedTail,
               let outgoing = currentItem, ObjectIdentifier(outgoing) == mix.plannedItem,
-              let next = preloadedItem, let nextEntry = preloadedEntry else { return }
-        let pos = playbackTime()
-        if !isPlaying || pos < plan.outgoingStart - 0.03 {
-            // Paused (or the clock drifted): try again shortly.
-            let token = UUID()
-            mix.triggerToken = token
-            let wait = isPlaying ? max(0.02, plan.outgoingStart - pos) : 0.5
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                MainActor.assumeIsolated { self?.fireAutoMix(token) }
+              preloadedItem != nil, let nextEntry = preloadedEntry else { return }
+        // Stream tail still buffering: keep the song on the main player a bit longer.
+        if !tail.isReady {
+            if let pt = tail as? PlayerTail, pt.failed {
+                mixLog("automix: skipped because the stream tail failed to load", level: .warn)
+                cancelAutoMixArm()
+                mix.skippedItem = ObjectIdentifier(outgoing)
+                return
             }
-            return
+            if mix.tailWaitStarted == nil {
+                mix.tailWaitStarted = Date()
+                mixLog("automix: waiting for the outgoing stream to buffer")
+            }
+            return // next tick tries again; `decide` reports .missed when too late
+        }
+        if overlap < plan.duration - 0.05 {
+            plan.duration = overlap
+            plan.reason += plan.reason.isEmpty ? "late start" : ", late start"
         }
         guard tail.start(at: pos) else {
-            AppLog.shared.add(.warn, LogCategory.playback, "AutoMix 无法开始过渡，改为普通切换")
+            mixLog("automix: skipped because the outgoing tail could not start", level: .warn)
             cancelAutoMixArm()
             mix.skippedItem = ObjectIdentifier(outgoing)
             return
         }
         let outgoingTitle = currentTrack?.title ?? ""
-        finishListening(completed: false)
+        finishListening(completed: true)
         tail.apply(gain: Crossfade.outgoingGain(0, trimDB: plan.outgoingTrimDB), rate: 1,
                    cutoff: plan.filterSweep ? Crossfade.sweepCutoff(0) : nil)
         player.volume = 0
+        let preSeeked = mix.preSeekedItem != nil
         mix.preparedTail = nil
         mix.preSeekedItem = nil
-        let activeToken = UUID()
-        mix.active = AutoMixState.Active(plan: plan, tail: tail, resumedAt: Date(), token: activeToken)
+        mix.active = AutoMixState.Active(plan: plan, tail: tail, mode: mix.mode, resumedAt: Date(), firedAt: Date(),
+                                         pendingIncomingSeek: (!preSeeked && plan.incomingStart > 0.02) ? plan.incomingStart : nil,
+                                         outgoingTitle: outgoingTitle, incomingTitle: nextEntry.track.title)
         isAutoMixing = true
-        _ = next
         player.advanceToNextItem()
+        if let seekTo = mix.active?.pendingIncomingSeek {
+            player.seek(to: CMTime(seconds: seekTo, preferredTimescale: 44_100), toleranceBefore: .zero, toleranceAfter: .zero)
+            mix.active?.pendingIncomingSeek = nil
+        }
         player.play()
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.autoMixRampTick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         mix.active?.timer = timer
-        let kind = tail.supportsEffects ? "引擎" : "流媒体淡入淡出"
-        var details = String(format: "%.1fs，出 %.1fs → 入 %.1fs", plan.duration, pos, plan.incomingStart)
+        var details = String(format: "%.1fs, out %.1fs/%.1fs → in %.1fs", plan.duration, pos, total, plan.incomingStart)
         if plan.outgoingTrimDB != 0 || plan.incomingTrimDB != 0 {
-            details += String(format: "，增益 %.1f/%.1f dB", plan.outgoingTrimDB, plan.incomingTrimDB)
+            details += String(format: ", gain %.1f/%.1f dB", plan.outgoingTrimDB, plan.incomingTrimDB)
         }
-        if plan.filterSweep { details += "，滤波扫频" }
-        if !plan.reason.isEmpty { details += "，" + plan.reason }
-        AppLog.shared.add(.info, LogCategory.playback, "AutoMix 过渡 “\(outgoingTitle)” → “\(nextEntry.track.title)”（\(kind)）：\(details)")
+        if plan.beatAligned { details += String(format: ", beat-aligned ×%.3f", plan.outgoingRate) }
+        if plan.filterSweep { details += ", filter sweep" }
+        if !plan.reason.isEmpty { details += ", " + plan.reason }
+        mixLog("automix: fired (mode=\(mix.active?.mode.rawValue ?? "?")) “\(outgoingTitle)” → “\(nextEntry.track.title)”: \(details)")
     }
 
     private func autoMixRampTick() {
         guard var active = mix.active else { return }
         guard !active.paused else { return }
         let plan = active.plan
+        if !active.audible {
+            // Ramp clock starts once the incoming song is really playing.
+            let waited = Date().timeIntervalSince(active.firedAt)
+            if player.timeControlStatus == .playing || waited > 4 {
+                active.audible = true
+                active.resumedAt = Date()
+                active.elapsedBefore = 0
+                mix.active = active
+                mixLog(String(format: "automix: started (mode=%@, incoming %@ after %.2fs, overlap %.1fs)",
+                              active.mode.rawValue, player.timeControlStatus == .playing ? "playing" : "still buffering",
+                              waited, plan.duration))
+            } else {
+                active.tail.apply(gain: Crossfade.outgoingGain(0, trimDB: plan.outgoingTrimDB), rate: 1,
+                                  cutoff: plan.filterSweep ? Crossfade.sweepCutoff(0) : nil)
+                player.volume = 0
+                return
+            }
+        }
         let elapsed = active.elapsedBefore + Date().timeIntervalSince(active.resumedAt)
         let x = elapsed / plan.duration
         let recovery: Double = plan.incomingTrimDB < -0.1 ? 3 : 0
@@ -1006,6 +1164,8 @@ extension PlayerService {
             }
             player.volume = Float(Crossfade.recoveryGain((elapsed - plan.duration) / max(recovery, 0.01), fromDB: plan.incomingTrimDB))
         } else {
+            mixLog(String(format: "automix: finished “%@” → “%@” (%.1fs)", active.outgoingTitle, active.incomingTitle,
+                          Date().timeIntervalSince(active.firedAt)))
             endAutoMix()
         }
     }
@@ -1021,7 +1181,7 @@ extension PlayerService {
 
     private func pauseTransition() {
         guard var active = mix.active, !active.paused else { return }
-        active.elapsedBefore += Date().timeIntervalSince(active.resumedAt)
+        if active.audible { active.elapsedBefore += Date().timeIntervalSince(active.resumedAt) }
         active.paused = true
         if !active.tailStopped { active.tail.pause() }
         mix.active = active
@@ -1037,13 +1197,13 @@ extension PlayerService {
 
     /// Drops the armed (not yet started) transition of the current song.
     private func cancelAutoMixArm() {
-        mix.triggerToken = nil
         mix.preparedTail?.stop()
         mix.preparedTail = nil
-        if let item = mix.preSeekedItem, item === preloadedItem {
+        if let item = mix.preSeekedItem, item === preloadedItem, item.status == .readyToPlay {
             item.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
         }
         mix.preSeekedItem = nil
+        mix.tailWaitStarted = nil
         mix.armed = false
         mix.plan = nil
         mix.plannedItem = nil
@@ -1053,12 +1213,50 @@ extension PlayerService {
     /// Stops any transition at once (skip, seek, new queue, stop).
     func abortAutoMix(reason: String?) {
         let wasActive = mix.active != nil
+        let wasArmed = mix.armed
         endAutoMix()
         cancelAutoMixArm()
         mix.skippedItem = nil
-        if wasActive, let reason {
-            AppLog.shared.add(.info, LogCategory.playback, "AutoMix 过渡中断：\(reason)")
+        mix.lastTickTime = nil
+        if let reason, wasActive || wasArmed {
+            mixLog("automix: \(wasActive ? "transition interrupted" : "armed transition cancelled") (\(reason))")
         }
+    }
+
+    /// The song ended by itself while AutoMix holds the queue (actionAtItemEnd = .pause).
+    /// Returns `true` when it handled the advance.
+    func autoMixHandleNaturalEnd() -> Bool {
+        guard player.actionAtItemEnd == .pause else { return false }
+        if mix.active == nil {
+            let at = String(format: "%.1fs", playbackTime())
+            mixLog("automix: skipped because the song ended before the transition started (at \(at), armed=\(mix.armed), next=\(preloadedItem == nil ? "none" : "queued")) “\(currentTrack?.title ?? "")”")
+        }
+        cancelAutoMixArm()
+        if preloadedItem != nil {
+            player.advanceToNextItem()
+            if isPlaying { player.play() }
+            return true
+        }
+        return false
+    }
+
+    /// 设置 → AutoMix → 试听过渡: jumps to ~15 s before the end of the current song.
+    /// Returns a message for the user.
+    func previewAutoMixTransition() -> String {
+        guard autoMixSettings.enabled else { return "请先开启 AutoMix" }
+        guard currentItem != nil, let total = autoMixDuration else { return "当前没有正在播放的歌曲" }
+        if let reason = AutoMixGate.blockReason(autoMixGateInput(duration: total)) {
+            mixLog("automix: preview requested but skipped because \(reason)")
+            if !autoMixGateInput(duration: total).hasNextInQueue { return "播放队列里没有下一首，无法过渡" }
+            if repeatMode == .one { return "单曲循环时不会过渡" }
+            return "当前队列不满足 AutoMix 条件"
+        }
+        guard total > 20 else { return "歌曲太短，无法试听过渡" }
+        let target = total - 15
+        mixLog(String(format: "automix: preview — jumped to %.1fs of %.1fs “%@”", target, total, currentTrack?.title ?? ""))
+        seek(to: target)
+        if !isPlaying { play() }
+        return "已跳到结尾前 15 秒，稍后即可听到过渡"
     }
 
     // MARK: - Listening sessions (听歌报告)

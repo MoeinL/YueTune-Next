@@ -290,3 +290,96 @@ final class TransitionPlannerTests: XCTestCase {
         XCTAssertTrue(AnalysisCachePolicy.fileName(for: "l:歌|人|专辑").hasSuffix(".json"))
     }
 }
+
+final class AutoMixSchedulingTests: XCTestCase {
+    private func gate(enabled: Bool = true, only: Bool = false, collection: Bool = false, repeatOne: Bool = false,
+                      next: Bool = true, duration: Double? = 200) -> String? {
+        AutoMixGate.blockReason(AutoMixGateInput(enabled: enabled, onlyInCollections: only, isCollection: collection,
+                                                 repeatOne: repeatOne, hasNextInQueue: next, duration: duration))
+    }
+
+    func testGateAllowsOrdinaryQueues() {
+        XCTAssertNil(gate())
+        // 只在歌单/专辑 off: search results / single songs still mix.
+        XCTAssertNil(gate(only: false, collection: false))
+        XCTAssertNil(gate(only: true, collection: true))
+    }
+
+    func testGateBlocksWithReasons() {
+        XCTAssertNotNil(gate(enabled: false))
+        XCTAssertNotNil(gate(repeatOne: true))
+        XCTAssertNotNil(gate(only: true, collection: false))
+        XCTAssertNotNil(gate(next: false))
+        XCTAssertNotNil(gate(duration: nil))
+        XCTAssertNotNil(gate(duration: .nan))
+        XCTAssertNotNil(gate(duration: 6))
+    }
+
+    func testResolvedDurationPrefersFiniteItemDuration() {
+        XCTAssertEqual(AutoMixTiming.resolvedDuration(item: 241.5, metadata: 240), 241.5)
+        // Streams: indefinite / NaN item duration falls back to metadata.
+        XCTAssertEqual(AutoMixTiming.resolvedDuration(item: .nan, metadata: 240), 240)
+        XCTAssertEqual(AutoMixTiming.resolvedDuration(item: .infinity, metadata: 240), 240)
+        XCTAssertEqual(AutoMixTiming.resolvedDuration(item: nil, metadata: 240), 240)
+        // Millisecond plugin durations are converted.
+        XCTAssertEqual(AutoMixTiming.resolvedDuration(item: nil, metadata: 240_000), 240)
+        XCTAssertNil(AutoMixTiming.resolvedDuration(item: 0, metadata: 0))
+        XCTAssertNil(AutoMixTiming.resolvedDuration(item: nil, metadata: nil))
+    }
+
+    func testStreamWithoutAnalysisGetsPlainCrossfadeBeforeTheEnd() {
+        var s = AutoMixSettings()
+        s.enabled = true
+        let plan = TransitionPlanner.plan(outgoingDuration: 200, outgoing: nil, incoming: nil,
+                                          incomingDuration: nil, settings: s, canStretch: false)
+        XCTAssertNotNil(plan)
+        XCTAssertEqual(plan!.duration, TransitionPlanner.defaultDuration, accuracy: 0.001)
+        XCTAssertEqual(plan!.outgoingStart, 200 - TransitionPlanner.defaultDuration, accuracy: 0.001)
+        XCTAssertFalse(plan!.filterSweep)
+        XCTAssertFalse(plan!.beatAligned)
+        s.durationMode = .fixed
+        s.fixedSeconds = 10
+        let fixed = TransitionPlanner.plan(outgoingDuration: 200, outgoing: nil, incoming: nil,
+                                           incomingDuration: 180, settings: s, canStretch: false)!
+        XCTAssertEqual(fixed.outgoingStart, 190, accuracy: 0.001)
+        XCTAssertEqual(fixed.duration, 10, accuracy: 0.001)
+    }
+
+    func testTriggerDecisions() {
+        // 200 s song, trigger at 194 s, 6 s overlap.
+        func d(_ t: Double, armed: Bool) -> AutoMixTiming.Decision {
+            AutoMixTiming.decide(currentTime: t, triggerAt: 194, planned: 6, duration: 200, armed: armed)
+        }
+        XCTAssertEqual(d(100, armed: false), .wait)
+        XCTAssertEqual(d(194 - AutoMixTiming.armLead - 0.5, armed: false), .wait)
+        XCTAssertEqual(d(194 - AutoMixTiming.armLead + 0.5, armed: false), .arm)
+        XCTAssertEqual(d(190, armed: true), .wait)
+        XCTAssertEqual(d(193.97, armed: true), .fire(overlap: 6))
+        if case .fire(let overlap) = d(194.1, armed: true) {
+            XCTAssertEqual(overlap, 5.9, accuracy: 0.001)
+        } else {
+            XCTFail("expected fire just after the trigger")
+        }
+        // Not armed yet at the trigger (e.g. preview seek): arm first, fire on the next tick.
+        XCTAssertEqual(d(195, armed: false), .arm)
+        // Late trigger shortens the overlap.
+        XCTAssertEqual(d(197, armed: true), .fire(overlap: 3))
+        // Too late for any overlap.
+        XCTAssertEqual(d(199.5, armed: true), .missed)
+        XCTAssertEqual(d(199.5, armed: false), .missed)
+    }
+
+    func testPreviewJumpLandsBeforeTrigger() {
+        // 试听过渡 jumps to end − 15 s: the default plan must still be ahead, and armed at once.
+        var s = AutoMixSettings()
+        s.enabled = true
+        for total in [30.0, 95.0, 240.0, 600.0] {
+            let plan = TransitionPlanner.plan(outgoingDuration: total, outgoing: nil, incoming: nil,
+                                              incomingDuration: 200, settings: s, canStretch: false)!
+            let at = total - 15
+            XCTAssertLessThan(at, plan.outgoingStart, "total \(total)")
+            XCTAssertEqual(AutoMixTiming.decide(currentTime: at, triggerAt: plan.outgoingStart, planned: plan.duration,
+                                                duration: total, armed: false), .arm, "total \(total)")
+        }
+    }
+}

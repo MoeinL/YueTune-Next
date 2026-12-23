@@ -4,6 +4,8 @@ import SwiftUI
 @MainActor
 struct AutoMixSettingsView: View {
     @State private var prefs = AutoMixPreferences.shared
+    @Environment(PlayerService.self) private var player
+    @State private var previewMessage: String?
     @State private var usage: (bytes: Int64, count: Int) = (0, 0)
     @State private var confirmClear = false
 
@@ -44,6 +46,17 @@ struct AutoMixSettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        previewMessage = player.previewAutoMixTransition()
+                    } label: {
+                        Label("试听过渡", systemImage: "waveform.path")
+                    }
+                    .disabled(player.currentTrack == nil)
+                } footer: {
+                    Text(previewMessage ?? "把正在播放的歌曲跳到结尾前约 15 秒，马上听到与下一首的过渡效果。过渡的每一步都会记在 设置 → 运行日志（播放）里，以 automix: 开头。")
+                }
+
+                Section {
                     SubtitledToggle(title: "节拍对齐", subtitle: "两首歌速度相近（±6%）时微调上一首的速度并对齐节拍，不改变音调",
                                     isOn: binding(\.beatAlign))
                     SubtitledToggle(title: "音量均衡", subtitle: "按响度分析结果匹配两首歌的音量，过渡后平滑恢复",
@@ -57,7 +70,7 @@ struct AutoMixSettingsView: View {
                 } header: {
                     Text("效果")
                 } footer: {
-                    Text("节拍对齐和滤波扫频需要上一首的音频已在本机（本地歌曲、已下载或已缓存）；还在网络串流的歌曲使用普通的交叉淡入淡出。")
+                    Text("节拍对齐和滤波扫频需要上一首的音频已在本机（本地歌曲、已下载或已缓存）；还在网络串流的歌曲同样会过渡，使用普通的交叉淡入淡出。")
                 }
             }
 

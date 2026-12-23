@@ -8,6 +8,8 @@ import AVFoundation
 protocol OutgoingTail: AnyObject {
     /// `true` when tempo / filter changes take effect (AVAudioEngine path).
     var supportsEffects: Bool { get }
+    /// `true` once the tail can start without buffering.
+    var isReady: Bool { get }
     /// Starts at `position` of the outgoing song. Returns false when it could not start.
     func start(at position: Double) -> Bool
     func pause()
@@ -30,6 +32,7 @@ final class EngineTail: OutgoingTail {
     private var scoped = false
 
     var supportsEffects: Bool { true }
+    var isReady: Bool { true }
 
     /// Opens `url` and prepares the graph (engine started, silent).
     init?(url: URL, maxSeconds: Double) {
@@ -108,25 +111,37 @@ final class EngineTail: OutgoingTail {
 }
 
 /// Plain-crossfade tail for streams that are not cached yet: a second
-/// AVPlayer on the same URL, volume only.
+/// AVPlayer on the same URL, volume only. Created ~12 s before the trigger
+/// and pre-buffered at the trigger point so it starts at once.
 @MainActor
 final class PlayerTail: OutgoingTail {
     private let player: AVPlayer
+    private let item: AVPlayerItem
+    private var seekDone = false
     var supportsEffects: Bool { false }
+    var isReady: Bool { seekDone && item.status == .readyToPlay }
+    var failed: Bool { item.status == .failed }
 
     init(url: URL, preparedAt position: Double) {
-        let item = AVPlayerItem(asset: AVURLAsset(url: url))
+        item = AVPlayerItem(asset: AVURLAsset(url: url))
         item.audioTimePitchAlgorithm = .timeDomain
+        item.preferredForwardBufferDuration = 30
         player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = false
         player.volume = 0
-        // Buffer around the start point ahead of time.
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Buffer around the start point ahead of time (AVPlayer.seek is safe before readyToPlay).
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seekDone = true
+            }
+        }
     }
 
     func start(at position: Double) -> Bool {
+        guard item.status != .failed else { return false }
         let current = player.currentTime().seconds
-        if !current.isFinite || abs(current - position) > 0.08 {
+        if !current.isFinite || abs(current - position) > 0.35 {
             player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
         player.volume = 1

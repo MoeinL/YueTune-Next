@@ -486,3 +486,85 @@ enum AnalysisCachePolicy {
         return String(safe.prefix(40)) + "-" + String(hash, radix: 16) + ".json"
     }
 }
+
+// MARK: - Scheduling (when a transition is armed / fired)
+
+/// How the outgoing tail is played during a transition.
+enum AutoMixMode: String, Equatable, Sendable {
+    /// AVAudioEngine on a local file: beat alignment, filter sweep, volume matching.
+    case full
+    /// Second AVPlayer (streams that are not on disk yet): volume crossfade only.
+    case crossfade
+}
+
+/// Everything that decides whether AutoMix may run for the current song.
+struct AutoMixGateInput: Equatable, Sendable {
+    var enabled: Bool
+    var onlyInCollections: Bool
+    var isCollection: Bool
+    var repeatOne: Bool
+    /// A song follows this one when it ends naturally (queue / repeat all).
+    var hasNextInQueue: Bool
+    /// Best known length of the current song (seconds), nil when unknown.
+    var duration: Double?
+}
+
+enum AutoMixGate {
+    /// Shortest song AutoMix transitions out of.
+    static let minimumDuration: Double = 8
+
+    /// `nil` when AutoMix may run; otherwise why not (run log, English).
+    static func blockReason(_ i: AutoMixGateInput) -> String? {
+        if !i.enabled { return "AutoMix is off" }
+        if i.repeatOne { return "repeat-one is on" }
+        if i.onlyInCollections && !i.isCollection { return "queue is not a playlist/album (只在歌单/专辑连续播放时启用 is on)" }
+        if !i.hasNextInQueue { return "no next song in the queue (end of queue, repeat off)" }
+        guard let d = i.duration, d.isFinite, d > 0 else { return "song duration unknown" }
+        if d <= minimumDuration { return String(format: "song too short (%.1fs)", d) }
+        return nil
+    }
+}
+
+enum AutoMixTiming {
+    /// Seconds before the trigger point the transition is prepared
+    /// (tail created and, for streams, pre-buffered at the trigger point).
+    static let armLead: Double = 12
+    /// Seconds before the end of the song a plan is first made.
+    static let planWindow: Double = 60
+    /// Shortest overlap still worth playing (a late trigger shortens the overlap).
+    static let minimumOverlap: Double = 1
+    /// How early (s) the periodic observer may fire the trigger.
+    static let fireTolerance: Double = 0.05
+
+    /// Best known song length: the player item's when it is finite, else the
+    /// metadata / plugin one. Plugin durations that look like milliseconds
+    /// (> 10 h) are converted.
+    static func resolvedDuration(item: Double?, metadata: Double?) -> Double? {
+        if let item, item.isFinite, item > 0 { return item }
+        guard let m = metadata, m.isFinite, m > 0 else { return nil }
+        return m > 36_000 ? m / 1000 : m
+    }
+
+    enum Decision: Equatable, Sendable {
+        /// Nothing to do yet.
+        case wait
+        /// Prepare the transition now.
+        case arm
+        /// Start the overlap now; `overlap` is the (possibly shortened) length.
+        case fire(overlap: Double)
+        /// Too close to the end for any overlap.
+        case missed
+    }
+
+    /// What to do at `currentTime` for a plan starting at `triggerAt` with length `planned`.
+    static func decide(currentTime: Double, triggerAt: Double, planned: Double, duration: Double, armed: Bool) -> Decision {
+        let remaining = duration - currentTime
+        if currentTime >= triggerAt - fireTolerance {
+            let overlap = min(planned, remaining)
+            if overlap < minimumOverlap { return .missed }
+            return armed ? .fire(overlap: overlap) : .arm
+        }
+        if !armed && triggerAt - currentTime <= armLead { return .arm }
+        return .wait
+    }
+}
