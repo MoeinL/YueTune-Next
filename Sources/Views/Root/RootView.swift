@@ -61,11 +61,38 @@ struct RootView: View {
         .task {
             DownloadManager.shared.bootstrap()
             await PluginManager.shared.bootstrap()
+            await LXSourceManager.shared.bootstrap()
             SyncManager.shared.attach(library: library)
             await SyncManager.shared.autoSyncIfNeeded()
+            await UpdateChecker.shared.checkIfDue()
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await SyncManager.shared.autoSyncIfNeeded() } }
+        .onChange(of: scenePhase) { old, phase in
+            switch phase {
+            case .active:
+                if AppLifecycle.wasBackground {
+                    AppLifecycle.wasBackground = false
+                    AppLog.shared.add(.info, LogCategory.playback, "app foreground \(player.stateSummary)")
+                }
+                PerformanceMonitor.shared.enterForeground()
+                AppPreferences.shared.applyTheme()
+                Task {
+                    await SyncManager.shared.autoSyncIfNeeded()
+                    await UpdateChecker.shared.checkIfDue()
+                }
+            case .background:
+                AppLifecycle.wasBackground = true
+                PerformanceMonitor.shared.enterBackground()
+                AppLog.shared.add(.info, LogCategory.playback, "app background \(player.stateSummary)")
+                AppLog.shared.flush()
+            default:
+                break
+            }
+        }
+        .onChange(of: player.errorMessage) { _, message in
+            if let message { AppLog.shared.add(.info, LogCategory.interface, "提示：\(message)") }
+        }
+        .onChange(of: library.lastError) { _, message in
+            if let message { AppLog.shared.add(.warn, LogCategory.interface, "提示：\(message)") }
         }
         .fileImporter(
             isPresented: $ui.isImporterPresented,
@@ -186,4 +213,10 @@ struct ImportProgressBanner: View {
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
+}
+
+@MainActor
+enum AppLifecycle {
+    /// True until the first activation and after every trip to the background.
+    static var wasBackground = true
 }

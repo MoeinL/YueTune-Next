@@ -14,6 +14,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         DownloadManager.shared.backgroundCompletion = completionHandler
         DownloadManager.shared.bootstrap()
     }
+
+    /// 摇一摇切换横竖屏 holds the app in one orientation.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        MainActor.assumeIsolated { OrientationController.shared.supportedMask }
+    }
 }
 #endif
 
@@ -37,7 +42,14 @@ struct YueTuneApp: App {
         PluginManager.shared.pluginDidStart = { pluginID in
             Task { await AccountStore.shared.restoreSessions(pluginID: pluginID) }
         }
+        PerformanceMonitor.shared.isPlaying = { [weak player] in player?.isPlaying ?? false }
+        AppLog.shared.add(.info, LogCategory.launch, "启动 \(DiagnosticsInfo.header)")
+        #if os(iOS)
+        OrientationController.shared.start()
+        #endif
     }
+
+    @State private var prefs = AppPreferences.shared
 
     var body: some Scene {
         WindowGroup {
@@ -45,6 +57,8 @@ struct YueTuneApp: App {
                 .environment(library)
                 .environment(player)
                 .environment(ui)
+                .preferredColorScheme(prefs.theme.colorScheme)
+                .onAppear { prefs.applyTheme() }
         }
         #if os(macOS)
         .defaultSize(width: 1100, height: 720)

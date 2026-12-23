@@ -453,6 +453,7 @@ final class PluginUI {
 
     func toast(_ message: String) {
         toastMessage = message
+        AppLog.shared.add(.info, LogCategory.interface, "提示：\(message)")
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)

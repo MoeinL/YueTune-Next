@@ -97,47 +97,118 @@ enum PluginPaths {
 
 // MARK: - Logs
 
-struct LogEntry: Identifiable, Hashable, Sendable {
-    enum Level: String, Sendable { case debug, info, warn, error }
-    let id = UUID()
-    let date: Date
-    let level: Level
-    let category: String
-    let message: String
-}
-
-/// App-wide run log (设置 → 运行日志), plus per-plugin logs for the plugin detail page.
+/// App-wide run log (设置 → 运行日志), persisted on disk with rotation, plus
+/// per-plugin logs for the plugin detail page. Messages are redacted
+/// (cookies, tokens, search terms) before they are kept anywhere.
 @MainActor
 @Observable
 final class AppLog {
     static let shared = AppLog()
 
+    /// Newest `displayLimit` entries, oldest first.
     private(set) var entries: [LogEntry] = []
+    /// Entries stored on disk (all rotated files).
+    private(set) var totalCount = 0
     private(set) var pluginEntries: [String: [LogEntry]] = [:]
-    private let limit = 1500
+    let displayLimit = 1500
     private let pluginLimit = 400
 
+    @ObservationIgnored let store: LogFileStore
+    @ObservationIgnored private let queue = DispatchQueue(label: "yuetune.log", qos: .utility)
+    @ObservationIgnored private var pending: [LogEntry] = []
+    @ObservationIgnored private var flushScheduled = false
+
+    private init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs", isDirectory: true)
+        store = LogFileStore(directory: dir)
+        let store = self.store
+        let limit = displayLimit
+        queue.async {
+            let loaded = store.loadRecent(limit: limit)
+            let total = store.totalCount
+            Task { @MainActor in AppLog.shared.merge(loaded: loaded, total: total) }
+        }
+    }
+
+    private func merge(loaded: [LogEntry], total: Int) {
+        let seen = Set(entries.map(\.id))
+        let older = loaded.filter { !seen.contains($0.id) }
+        entries = older + entries
+        if entries.count > displayLimit { entries.removeFirst(entries.count - displayLimit) }
+        totalCount = max(total + pending.count, entries.count)
+    }
+
     func add(_ level: LogEntry.Level, _ category: String, _ message: String) {
-        entries.append(LogEntry(date: Date(), level: level, category: category, message: message))
-        if entries.count > limit { entries.removeFirst(entries.count - limit) }
+        let entry = LogEntry(level: level, category: category, message: LogRedactor.redact(message))
+        entries.append(entry)
+        if entries.count > displayLimit { entries.removeFirst(entries.count - displayLimit) }
+        totalCount += 1
+        pending.append(entry)
+        scheduleFlush()
+    }
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            self.flush()
+        }
+    }
+
+    /// Writes pending entries now (also called when the app goes to the background).
+    func flush() {
+        flushScheduled = false
+        let batch = pending
+        pending = []
+        guard !batch.isEmpty else { return }
+        let store = self.store
+        queue.async { store.append(batch) }
     }
 
     func plugin(_ pluginID: String, _ level: LogEntry.Level, _ message: String) {
+        let text = LogRedactor.redact(message)
         var list = pluginEntries[pluginID, default: []]
-        list.append(LogEntry(date: Date(), level: level, category: pluginID, message: message))
+        list.append(LogEntry(level: level, category: pluginID, message: text))
         if list.count > pluginLimit { list.removeFirst(list.count - pluginLimit) }
         pluginEntries[pluginID] = list
         if level == .warn || level == .error {
-            add(level, "插件 · \(pluginID)", message)
+            add(level, LogCategory.plugin, "[\(PluginManager.shared.displayName(pluginID))] \(text)")
         }
     }
 
     func clear() {
         entries.removeAll()
         pluginEntries.removeAll()
+        pending.removeAll()
+        totalCount = 0
+        let store = self.store
+        queue.async { store.clear() }
     }
 
     func clearPlugin(_ id: String) { pluginEntries[id] = nil }
+
+    /// Re-reads the newest entries from disk.
+    func reload() async {
+        flush()
+        let store = self.store
+        let limit = displayLimit
+        let (loaded, total) = await withCheckedContinuation { (cont: CheckedContinuation<([LogEntry], Int), Never>) in
+            queue.async { cont.resume(returning: (store.loadRecent(limit: limit), store.totalCount)) }
+        }
+        entries = loaded
+        totalCount = total
+    }
+
+    /// Every stored entry as text (for 导出到文件…).
+    func exportAll() async -> [LogEntry] {
+        flush()
+        let store = self.store
+        return await withCheckedContinuation { cont in
+            queue.async { cont.resume(returning: store.loadAll()) }
+        }
+    }
 
     nonisolated static func log(_ level: LogEntry.Level, _ category: String, _ message: String) {
         Task { @MainActor in AppLog.shared.add(level, category, message) }

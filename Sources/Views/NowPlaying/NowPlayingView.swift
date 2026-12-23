@@ -26,6 +26,10 @@ struct NowPlayingView: View {
             ZStack {
                 FlowingBackground(colors: palette.map(\.color))
                 Color.black.opacity(0.18).ignoresSafeArea()
+                // 动态封面: full-screen behind the large cover.
+                AnimatedArtworkBackground(track: player.currentTrack, isPlaying: player.isPlaying)
+                    .opacity(isWide || !showLyrics ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.3), value: showLyrics)
 
                 VStack(spacing: 0) {
                     header
@@ -41,6 +45,8 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.white)
         .offset(y: dragOffset)
+        .onAppear { IdleTimer.playerVisible = true }
+        .onDisappear { IdleTimer.playerVisible = false }
         .task(id: player.currentTrack?.remote?.sourceID) {
             if let source = player.currentTrack?.remote?.sourceID { await likes.ensureLoaded(source) }
         }

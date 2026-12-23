@@ -17,10 +17,10 @@ FILES=(Sources/Models/Lyrics.swift Sources/Services/Lyrics/LRCParser.swift Sourc
        Sources/Services/Lyrics/LyricsScoring.swift Sources/Services/Lyrics/LyricsAnnotator.swift
        Sources/Services/Lyrics/LRCLIB.swift Sources/Services/Offline/CacheIndex.swift
        Sources/Services/Sync/SyncCore.swift Sources/Services/Sync/EntitlementsReader.swift
-       Sources/Plugins/Core/*.swift Tests/YueTuneTests/*.swift)
+       Sources/Plugins/Core/*.swift $(ls Tests/YueTuneTests/*.swift | grep -v LXRuntimeTests))
 
 # XCTMain with every `func test…` of every XCTestCase subclass.
-python3 - "$WORK/main.swift" Tests/YueTuneTests/*.swift <<'PY'
+python3 - "$WORK/main.swift" $(ls Tests/YueTuneTests/*.swift | grep -v LXRuntimeTests) <<'PY'
 import re, sys
 out = ["import XCTest", ""]
 cases = []

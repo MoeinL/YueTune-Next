@@ -128,6 +128,17 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
         } else if manager.platform(song.sourceID) == nil {
             ownError = PluginError("unsupported", "未安装“\(song.sourceID)”平台插件")
         }
+        // 自定义源 (LX Music scripts) for 网易云 / QQ / 酷狗 / 酷我 / 咪咕 songs.
+        let lx = LXSourceManager.shared
+        if lx.canResolve(song) {
+            do {
+                let result = try await lx.resolve(song, tier: preferredQuality ?? manager.quality)
+                return ResolvedAudio(source: ["url": .string(result.url.absoluteString)], wholeFile: false,
+                                     quality: result.tier, via: result.via)
+            } catch {
+                // Fall through to other platforms.
+            }
+        }
         do {
             let resolved = try await crossSource(song, preferredQuality: preferredQuality)
             AppLog.shared.add(.info, "播放", "“\(song.title)” 换源到 \(resolved.via)")

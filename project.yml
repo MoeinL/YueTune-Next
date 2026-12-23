@@ -161,6 +161,9 @@ targets:
       - path: Sources/Services/Sync/SyncCore.swift
       - path: Sources/Services/Sync/EntitlementsReader.swift
       - path: Sources/Plugins/Core
+      - path: Sources/Plugins/Runtime/HostCrypto.swift
+      - path: Sources/Plugins/LX/LXRuntime.swift
+      - path: Sources/Plugins/LX/LXPrelude.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moeinl.yuetune.tests

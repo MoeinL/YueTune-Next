@@ -40,18 +40,36 @@ final class AudioSessionManager {
                 self?.handleRouteChange(reasonValue: reasonValue)
             }
         })
+        observers.append(center.addObserver(
+            forName: .audioSessionPreferencesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isConfigured = false
+                self?.configure()
+            }
+        })
         #endif
     }
+
+    /// 允许与其他应用同时播放 (lock screen / Control Center / CarPlay then
+    /// don't show the song: that's how iOS treats mixable sessions).
+    static var mixesWithOthers: Bool { UserDefaults.standard.bool(forKey: AppPreferences.Key.mixWithOthers) }
 
     /// Sets the playback category. Safe to call repeatedly.
     func configure() {
         #if os(iOS)
         guard !isConfigured else { return }
+        let session = AVAudioSession.sharedInstance()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+            if Self.mixesWithOthers {
+                // Long-form audio routing can't be combined with mixing.
+                try session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
+            } else {
+                try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            }
             isConfigured = true
         } catch {
-            print("[AudioSession] setCategory failed: \(error)")
+            AppLog.shared.add(.error, LogCategory.playback, "设置音频会话失败：\(error.localizedDescription)")
         }
         #endif
     }
@@ -62,7 +80,7 @@ final class AudioSessionManager {
         do {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
-            print("[AudioSession] setActive failed: \(error)")
+            AppLog.shared.add(.warn, LogCategory.playback, "激活音频会话失败：\(error.localizedDescription)")
         }
         #endif
     }

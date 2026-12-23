@@ -35,6 +35,22 @@ final class PlayerService {
 
     var currentTrack: Track? { currentEntry?.track }
 
+    /// `idle` / `playing` / `paused` / `waiting` (run log).
+    var engineState: String {
+        guard currentItem != nil else { return isResolving ? "resolving" : "idle" }
+        switch player.timeControlStatus {
+        case .playing: return "playing"
+        case .paused: return "paused"
+        case .waitingToPlayAtSpecifiedRate: return "waiting"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// One-line state for foreground / background log entries.
+    var stateSummary: String {
+        "playing=\(isPlaying) engine=\(engineState) resolving=\(isResolving) at=\(Int(currentTime))"
+    }
+
     /// Entries after the current one.
     var upNext: [QueueEntry] {
         guard let currentIndex else { return queue }
@@ -400,6 +416,7 @@ final class PlayerService {
         guard let item = makeItem(for: entry.track) else {
             isPlaying = false
             errorMessage = "无法播放“\(entry.track.title)”。文件可能已被移动、删除，或需要重新导入。"
+            AppLog.shared.add(.error, LogCategory.playback, "本地文件无法打开：“\(entry.track.title)”")
             lyrics = .empty
             currentLyricIndex = nil
             publishNowPlaying()
@@ -437,10 +454,14 @@ final class PlayerService {
                 self.errorMessage = "插件系统尚未就绪，无法播放在线歌曲。"
                 return
             }
+            let started = Date()
             do {
                 let url = try await resolver.playableURL(for: track)
                 guard !Task.isCancelled, self.currentEntry?.id == entryID, self.currentItem == nil else { return }
                 self.isResolving = false
+                let kind = url.isFileURL ? "本地文件" : (url.host ?? "网络")
+                AppLog.shared.add(.info, LogCategory.playback,
+                                  String(format: "音源就绪 “%@”（%@，%.1fs）", track.title, kind, Date().timeIntervalSince(started)))
                 let item = AVPlayerItem(asset: AVURLAsset(url: url))
                 self.currentItem = item
                 self.player.insert(item, after: nil)
@@ -460,6 +481,7 @@ final class PlayerService {
                 self.isResolving = false
                 self.isPlaying = false
                 self.errorMessage = "无法播放“\(track.title)”：\(error.localizedDescription)"
+                AppLog.shared.add(.error, LogCategory.playback, "无法播放“\(track.title)”（\(track.sourceID)）：\(error.localizedDescription)")
                 self.publishNowPlaying()
             }
         }
@@ -618,6 +640,7 @@ final class PlayerService {
             if player.currentItem?.status == .failed {
                 isPlaying = false
                 errorMessage = "播放失败：\(player.currentItem?.error?.localizedDescription ?? "未知错误")"
+                AppLog.shared.add(.error, LogCategory.playback, "播放器错误：\(player.currentItem?.error?.localizedDescription ?? "未知错误")（\(currentTrack?.title ?? "")）")
                 publishNowPlaying()
             }
         }
@@ -685,6 +708,7 @@ final class PlayerService {
         audioSession.configure()
         audioSession.onInterruptionBegan = { [weak self] in
             guard let self else { return }
+            AppLog.shared.add(.info, LogCategory.playback, "音频被其他应用或来电打断 \(self.stateSummary)")
             self.resumeAfterInterruption = self.isPlaying
             self.pause()
         }

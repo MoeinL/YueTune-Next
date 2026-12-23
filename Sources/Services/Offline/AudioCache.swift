@@ -118,6 +118,7 @@ final class AudioCache: @unchecked Sendable {
         for old in [replaced].compactMap({ $0 }) + evicted {
             try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(old.fileName))
         }
+        Self.logEviction(evicted)
         scheduleSave()
         return file
     }
@@ -200,7 +201,14 @@ final class AudioCache: @unchecked Sendable {
         for entry in evicted {
             try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(entry.fileName))
         }
+        Self.logEviction(evicted)
         scheduleSave()
+    }
+
+    private static func logEviction(_ evicted: [CacheEntry]) {
+        guard !evicted.isEmpty else { return }
+        let bytes = evicted.reduce(Int64(0)) { $0 + $1.size }
+        AppLog.log(.info, LogCategory.cache, "缓存超过上限，已清理 \(evicted.count) 首（\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))）")
     }
 
     // MARK: Internals

@@ -193,6 +193,9 @@ final class DownloadManager {
         reindex()
         scheduleSave()
         pump()
+        if added > 0 {
+            AppLog.shared.add(.info, LogCategory.download, "加入下载 \(added) 首（\(DownloadQualities.title(tier))）")
+        }
         return added
     }
 
@@ -416,6 +419,7 @@ final class DownloadManager {
             records[j].encryptionKey = nil
             records[j].sourceURL = nil
             restartedFresh.remove(id)
+            AppLog.shared.add(.info, LogCategory.download, "下载完成 “\(record.track.title)”（\(size.byteText)）")
             // A cached copy is no longer needed.
             AudioCache.shared.remove(id)
             scheduleSave()

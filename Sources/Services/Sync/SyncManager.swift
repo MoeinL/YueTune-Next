@@ -65,7 +65,8 @@ final class SyncManager {
     /// Settings that follow the user between devices (device-specific ones such
     /// as the cache size or cellular downloads stay local).
     static let syncedSettingKeys = ["plugins.quality", "downloads.quality", "downloads.askQuality",
-                                    "lyrics.showTranslation", "lyrics.showRomanization", "lyrics.showRuby", "home.platform"]
+                                    "lyrics.showTranslation", "lyrics.showRomanization", "lyrics.showRuby", "home.platform",
+                                    "general.theme", "general.keepScreenOnInPlayer", "general.animatedArtwork"]
 
     var backend: Backend { didSet { UserDefaults.standard.set(backend.rawValue, forKey: Key.backend) } }
     var enabledCategories: Set<SyncCategory> {
@@ -498,7 +499,10 @@ final class SyncManager {
                         UserDefaults.standard.set(value.foundationValue, forKey: key)
                     }
                 }
-                if changed > 0 { parts.append("设置更新 \(changed)") }
+                if changed > 0 {
+                    parts.append("设置更新 \(changed)")
+                    AppPreferences.shared.reloadFromDefaults()
+                }
 
             case .plugins:
                 parts += await applyPlugins(doc)

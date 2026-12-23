@@ -75,7 +75,8 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink { CustomSourcesView() } label: {
-                        SettingsRowLabel(title: "自定义源管理", systemImage: "waveform.badge.plus")
+                        SettingsRowLabel(title: "自定义源管理", systemImage: "waveform.badge.plus",
+                                         value: LXSourceManager.shared.items.isEmpty ? nil : "\(LXSourceManager.shared.enabledCount)")
                     }
                     NavigationLink { PluginsView() } label: {
                         SettingsRowLabel(title: "插件", systemImage: "puzzlepiece.extension", value: "\(plugins.installedCount)")
@@ -232,30 +233,6 @@ struct SignedOutCardView: View {
     }
 }
 
-// MARK: - 通用
-
-@MainActor
-struct GeneralSettingsView: View {
-    @State private var plugins = PluginManager.shared
-
-    private let tiers = ["standard", "higher", "exhigh", "lossless", "hires", "jymaster"]
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("在线播放音质", selection: $plugins.quality) {
-                    ForEach(tiers, id: \.self) { tier in
-                        Text(PluginPlaybackResolver.qualityTitles[tier] ?? tier).tag(tier)
-                    }
-                }
-            } footer: {
-                Text("平台没有所选音质时，自动使用它能提供的最高一档。部分无损音质是 Ogg 格式，系统播放器不支持时请改选“极高”。")
-            }
-        }
-        .navigationTitle("通用")
-    }
-}
-
 // MARK: - Placeholders
 
 @MainActor
@@ -270,35 +247,7 @@ struct AutoMixPlaceholderView: View {
     }
 }
 
-// MARK: - 自定义源管理
-
-/// Per-source mode (启用 / 只用于匹配 / 停用) for every plugin platform.
-@MainActor
-struct CustomSourcesView: View {
-    @State private var plugins = PluginManager.shared
-
-    var body: some View {
-        List {
-            if plugins.platformSources.isEmpty {
-                ContentUnavailableView {
-                    Label("没有音源", systemImage: "waveform.badge.plus")
-                } description: {
-                    Text("在 设置 → 插件 安装平台或音源插件后，可以在这里选择每个来源的用途。")
-                }
-                .listRowBackground(Color.clear)
-            } else {
-                Section {
-                    ForEach(plugins.platformSources) { source in
-                        SourceModeRow(source: source)
-                    }
-                } footer: {
-                    Text("“只用于匹配”的来源不作为平台显示，只在其他平台没有音源或歌词时用来换源。洛雪音源脚本兼容会在后续版本加入。")
-                }
-            }
-        }
-        .navigationTitle("自定义源管理")
-    }
-}
+// MARK: - Source modes (plugin detail)
 
 @MainActor
 struct SourceModeRow: View {
@@ -375,6 +324,7 @@ struct StorageSettingsView: View {
                 Toggle("边听边缓存", isOn: $cacheEnabled)
                     .onChange(of: cacheEnabled) { _, on in
                         AudioCache.shared.isEnabled = on
+                        AppLog.shared.add(.info, LogCategory.settings, "边听边缓存：\(on ? "开启" : "关闭")")
                         refresh()
                     }
                 Picker("缓存上限", selection: $cacheLimit) {
@@ -383,10 +333,13 @@ struct StorageSettingsView: View {
                 .disabled(!cacheEnabled)
                 .onChange(of: cacheLimit) { _, mb in
                     AudioCache.shared.limitMB = mb
+                    AppLog.shared.add(.info, LogCategory.settings, "缓存上限：\(CacheLimits.title(mb))")
                     refresh()
                 }
                 Button("清除在线音频缓存", role: .destructive) {
+                    let freed = usage.cache
                     plugins.clearAudioCache()
+                    AppLog.shared.add(.info, LogCategory.cache, "已清除在线音频缓存（\(freed.byteText)）")
                     refresh()
                 }
                 .disabled(usage.cache == 0)
@@ -426,7 +379,9 @@ struct StorageSettingsView: View {
         .onAppear(perform: refresh)
         .confirmationDialog("删除全部下载？", isPresented: $confirmDeleteDownloads, titleVisibility: .visible) {
             Button("删除全部", role: .destructive) {
+                let count = downloads.records.count
                 downloads.deleteAll()
+                AppLog.shared.add(.info, LogCategory.download, "已删除全部下载（\(count) 首）")
                 refresh()
             }
             Button("取消", role: .cancel) {}
@@ -435,7 +390,9 @@ struct StorageSettingsView: View {
         }
         .confirmationDialog("清除封面缓存？", isPresented: $confirmClearArtwork, titleVisibility: .visible) {
             Button("清除", role: .destructive) {
+                let freed = usage.artwork
                 clearArtwork()
+                AppLog.shared.add(.info, LogCategory.cache, "已清除封面缓存（\(freed.byteText)）")
                 refresh()
             }
             Button("取消", role: .cancel) {}
@@ -505,89 +462,11 @@ struct StorageBar: View {
     }
 }
 
-// MARK: - 运行日志
-
-@MainActor
-struct RunLogView: View {
-    @State private var log = AppLog.shared
-
-    var body: some View {
-        List {
-            if log.entries.isEmpty {
-                Text("暂无日志").foregroundStyle(.secondary)
-            }
-            ForEach(log.entries.reversed()) { entry in
-                LogEntryRow(entry: entry, showCategory: true)
-            }
-        }
-        .navigationTitle("运行日志")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("复制全部", systemImage: "doc.on.doc") { copy() }
-                    Button("清空", systemImage: "trash", role: .destructive) { log.clear() }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
-        }
-    }
-
-    private func copy() {
-        let formatter = ISO8601DateFormatter()
-        let text = log.entries.map { "\(formatter.string(from: $0.date)) [\($0.level.rawValue)] \($0.category): \($0.message)" }
-            .joined(separator: "\n")
-        #if canImport(UIKit)
-        UIPasteboard.general.string = text
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
-    }
-}
-
-struct LogEntryRow: View {
-    let entry: LogEntry
-    var showCategory = false
-
-    private static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm:ss"
-        return f
-    }()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(entry.level.rawValue.uppercased())
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(color)
-                if showCategory {
-                    Text(entry.category).font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(Self.formatter.string(from: entry.date)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Text(entry.message)
-                .font(.footnote)
-                .textSelection(.enabled)
-        }
-    }
-
-    private var color: Color {
-        switch entry.level {
-        case .error: return .red
-        case .warn: return .orange
-        case .info: return .blue
-        case .debug: return .secondary
-        }
-    }
-}
-
 // MARK: - 关于
 
 @MainActor
 struct AboutView: View {
+    @State private var updates = UpdateChecker.shared
     private var marketingVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     }
@@ -603,6 +482,29 @@ struct AboutView: View {
                 LabeledContent("构建", value: buildNumber == "1" ? "本地构建" : "build-\(buildNumber)")
                 LabeledContent("插件兼容", value: ".codaplugin（格式 \(CodaCompat.formatVersion)）")
                 LabeledContent("插件接口版本", value: CodaCompat.hostVersion)
+            }
+            Section {
+                Button {
+                    Task { await updates.check(manual: true) }
+                } label: {
+                    HStack {
+                        Text("检查更新")
+                        Spacer()
+                        if updates.isChecking {
+                            ProgressView()
+                        } else if let available = updates.available {
+                            Text("有新版本 \(available.tag)").foregroundStyle(Color.accentColor)
+                        } else if updates.lastChecked != nil {
+                            Text("已是最新").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let available = updates.available {
+                    Link("下载 \(available.tag)", destination: available.url)
+                }
+                if let error = updates.lastError {
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Link("GitHub · MoeinL/YueTune-Next", destination: URL(string: "https://github.com/MoeinL/YueTune-Next")!)
