@@ -38,11 +38,14 @@ struct TrackRow: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.body)
-                    .fontWeight(isCurrent ? .semibold : .regular)
-                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(track.title)
+                        .font(.body)
+                        .fontWeight(isCurrent ? .semibold : .regular)
+                        .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                        .lineLimit(1)
+                    DownloadedMark(songKey: track.remoteSong?.id)
+                }
                 Text(showsAlbum ? "\(track.artist) · \(track.album)" : track.artist)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -79,6 +82,7 @@ struct TrackContextMenu: View {
             Task { await LikeStore.shared.toggle(track, library: library) }
         }
         Button("查看评论", systemImage: "text.bubble") { ui.commentsTrack = track }
+        DownloadMenuItems(track: track)
         Divider()
         if let removeFromPlaylist {
             Button("从歌单中移除", systemImage: "minus.circle") { removeFromPlaylist() }

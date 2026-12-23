@@ -497,10 +497,10 @@ final class PluginManager {
 
     var storageUsage: (plugins: Int64, data: Int64, cache: Int64) {
         (PluginPaths.directorySize(PluginPaths.installed), PluginPaths.directorySize(PluginPaths.data),
-         PluginPaths.directorySize(PluginPaths.cache))
+         AudioCache.shared.usage.bytes)
     }
 
     func clearAudioCache() {
-        try? FileManager.default.removeItem(at: PluginPaths.cache)
+        AudioCache.shared.clear()
     }
 }

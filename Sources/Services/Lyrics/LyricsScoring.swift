@@ -12,6 +12,8 @@ enum LyricsOrigin: String, Codable, Sendable {
     case crossSource
     /// AMLL TTML DB (community word-by-word TTML).
     case amll
+    /// LRCLIB (lrclib.net): open fallback database, ranked low.
+    case lrclib
 }
 
 /// Ranks lyrics candidates: word timing > line timing > unsynced, a
@@ -58,6 +60,7 @@ enum LyricsScoring {
         case .amll: score += 5
         case .local: score += 4
         case .crossSource: score += max(0, min(matchScore, 8) - 3.5) * 2
+        case .lrclib: score -= 10
         case .imported: break
         }
         return score

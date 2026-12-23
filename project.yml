@@ -144,6 +144,8 @@ targets:
       - path: Sources/Services/Lyrics/LyricsDecoder.swift
       - path: Sources/Services/Lyrics/LyricsScoring.swift
       - path: Sources/Services/Lyrics/LyricsAnnotator.swift
+      - path: Sources/Services/Lyrics/LRCLIB.swift
+      - path: Sources/Services/Offline/CacheIndex.swift
       - path: Sources/Plugins/Core
     settings:
       base:

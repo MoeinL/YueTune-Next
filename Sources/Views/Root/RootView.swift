@@ -26,8 +26,11 @@ struct RootView: View {
         }
         .overlay { PluginToastOverlay() }
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: ui.showNowPlaying)
+        .downloadQualityDialog()
         .sheet(isPresented: $ui.showSettings) {
             SettingsView()
+                .environment(library)
+                .environment(player)
                 #if os(macOS)
                 .frame(minWidth: 520, minHeight: 640)
                 #endif
@@ -54,7 +57,10 @@ struct RootView: View {
                 .environment(player)
                 .environment(library)
         }
-        .task { await PluginManager.shared.bootstrap() }
+        .task {
+            DownloadManager.shared.bootstrap()
+            await PluginManager.shared.bootstrap()
+        }
         .fileImporter(
             isPresented: $ui.isImporterPresented,
             allowedContentTypes: LibraryStore.importableTypes,

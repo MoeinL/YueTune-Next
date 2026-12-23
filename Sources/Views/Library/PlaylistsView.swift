@@ -23,7 +23,10 @@ struct PlaylistsView: View {
                             PlaylistRow(playlist: playlist)
                         }
                         .contextMenu {
-                            Button("重命名…", systemImage: "pencil") { ui.promptRename(playlist) }
+                            if tracks.contains(where: \.isRemote) {
+                            Button("下载歌单中的在线歌曲", systemImage: "arrow.down.circle") { ui.requestDownload(tracks) }
+                        }
+                        Button("重命名…", systemImage: "pencil") { ui.promptRename(playlist) }
                             Button("删除歌单", systemImage: "trash", role: .destructive) {
                                 library.deletePlaylist(playlist.id)
                             }
@@ -127,6 +130,9 @@ struct PlaylistDetailView: View {
                         Label("添加歌曲", systemImage: "plus")
                     }
                     Menu {
+                        if tracks.contains(where: \.isRemote) {
+                            Button("下载歌单中的在线歌曲", systemImage: "arrow.down.circle") { ui.requestDownload(tracks) }
+                        }
                         Button("重命名…", systemImage: "pencil") { ui.promptRename(playlist) }
                         Button("删除歌单", systemImage: "trash", role: .destructive) {
                             library.deletePlaylist(playlist.id)

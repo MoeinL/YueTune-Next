@@ -45,9 +45,13 @@ extension EnvironmentValues {
 @MainActor
 struct RoutedNavigationStack<Content: View>: View {
     private let content: Content
+    /// Whether this stack takes pushes from the player menu (the visible tab).
+    private let isActive: Bool
     @State private var path = NavigationPath()
+    @Environment(UIState.self) private var ui
 
-    init(@ViewBuilder content: () -> Content) {
+    init(isActive: Bool = true, @ViewBuilder content: () -> Content) {
+        self.isActive = isActive
         self.content = content()
     }
 
@@ -57,6 +61,21 @@ struct RoutedNavigationStack<Content: View>: View {
                 .libraryDestinations()
         }
         .environment(\.pushOnlineRoute, { route in path.append(route) })
+        .onChange(of: ui.routeRequest) { _, request in
+            guard isActive, let request else { return }
+            push(request.route)
+            ui.routeRequest = nil
+        }
+    }
+
+    private func push(_ route: AppRoute) {
+        switch route {
+        case .online(let r): path.append(r)
+        case .album(let r): path.append(r)
+        case .artist(let r): path.append(r)
+        case .downloads: path.append(OfflineRoute.downloads)
+        case .downloaded: path.append(OfflineRoute.downloaded)
+        }
     }
 }
 
@@ -215,6 +234,11 @@ struct RemoteCollectionView: View {
                                     ui.collectTracks = songs.map { $0.toTrack() }
                                 } label: {
                                     Label("全部收藏到歌单", systemImage: "text.badge.plus")
+                                }
+                                Button {
+                                    ui.requestDownload(songs.map { $0.toTrack() })
+                                } label: {
+                                    Label("下载全部", systemImage: "arrow.down.circle")
                                 }
                             }
                         }

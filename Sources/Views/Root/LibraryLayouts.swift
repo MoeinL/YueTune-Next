@@ -30,6 +30,8 @@ struct SplitLibraryView: View {
         case .artists: ArtistsView()
         case .playlists: PlaylistsView()
         case .search: SearchView()
+        case .downloaded: DownloadedSongsView()
+        case .downloads: DownloadsView()
         case .playlist(let id): PlaylistDetailView(playlistID: id)
         }
     }
@@ -51,6 +53,9 @@ struct SidebarView: View {
                 Label("歌曲", systemImage: "music.note").tag(SidebarItem.songs)
                 Label("专辑", systemImage: "square.stack").tag(SidebarItem.albums)
                 Label("艺人", systemImage: "music.mic").tag(SidebarItem.artists)
+                Label("已下载", systemImage: "arrow.down.circle").tag(SidebarItem.downloaded)
+                Label("下载管理", systemImage: "arrow.down.to.line.circle").tag(SidebarItem.downloads)
+                    .badge(DownloadManager.shared.activeCount)
             }
             Section("歌单") {
                 Label("全部歌单", systemImage: "music.note.list").tag(SidebarItem.playlists)
@@ -90,19 +95,24 @@ struct SidebarView: View {
 /// iPhone (compact width): tabs.
 @MainActor
 struct PhoneTabView: View {
+    @State private var selectedTab = 0
+
     var body: some View {
-        TabView {
-            tab { HomeView() }
+        TabView(selection: $selectedTab) {
+            tab(0) { HomeView() }
                 .tabItem { Label("主页", systemImage: "house.fill") }
-            tab { LibraryHubView() }
+                .tag(0)
+            tab(1) { LibraryHubView() }
                 .tabItem { Label("资料库", systemImage: "music.note.house") }
-            tab { SearchView() }
+                .tag(1)
+            tab(2) { SearchView() }
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(2)
         }
     }
 
-    private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        RoutedNavigationStack {
+    private func tab<Content: View>(_ index: Int, @ViewBuilder _ content: () -> Content) -> some View {
+        RoutedNavigationStack(isActive: selectedTab == index) {
             content()
                 .toolbar {
                     #if os(iOS)
@@ -129,6 +139,14 @@ struct LibraryHubView: View {
                 NavigationLink { AlbumsView() } label: { hubRow("专辑", "square.stack", library.albums.count) }
                 NavigationLink { ArtistsView() } label: { hubRow("艺人", "music.mic", library.artists.count) }
                 NavigationLink { PlaylistsView() } label: { hubRow("歌单", "music.note.list", library.playlists.count) }
+            }
+            Section {
+                NavigationLink(value: OfflineRoute.downloaded) {
+                    hubRow("已下载", "arrow.down.circle", DownloadManager.shared.completed.count)
+                }
+                NavigationLink(value: OfflineRoute.downloads) {
+                    hubRow("下载管理", "arrow.down.to.line.circle", DownloadManager.shared.activeCount)
+                }
             }
             if !library.playlists.isEmpty {
                 Section("我的歌单") {
@@ -180,6 +198,12 @@ extension View {
             .navigationDestination(for: AlbumRoute.self) { AlbumDetailView(albumID: $0.id) }
             .navigationDestination(for: ArtistRoute.self) { ArtistDetailView(artistName: $0.name) }
             .navigationDestination(for: PlaylistRoute.self) { PlaylistDetailView(playlistID: $0.id) }
+            .navigationDestination(for: OfflineRoute.self) { route in
+                switch route {
+                case .downloads: DownloadsView()
+                case .downloaded: DownloadedSongsView()
+                }
+            }
             .onlineDestinations()
     }
 

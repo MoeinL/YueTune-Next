@@ -286,6 +286,7 @@ struct RemoteSongRow: View {
                             .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.accentColor, lineWidth: 1))
                             .foregroundStyle(Color.accentColor)
                     }
+                    DownloadedMark(songKey: song.id)
                 }
                 Text(song.albumName.isEmpty ? song.artistText : "\(song.artistText) · \(song.albumName)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -326,6 +327,7 @@ struct RemoteSongMenu: View {
         Button { ui.commentsTrack = track } label: {
             Label("查看评论", systemImage: "text.bubble")
         }
+        DownloadMenuItems(track: track)
         if let push {
             Divider()
             if let album = RemoteCollection.album(of: song) {

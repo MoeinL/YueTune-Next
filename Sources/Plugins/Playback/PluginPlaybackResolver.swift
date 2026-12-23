@@ -67,8 +67,8 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
     ]
 
     /// The preferred tier, lowered to the best tier the source offers.
-    func quality(for client: PluginSourceClient) -> String {
-        let preferred = manager.quality
+    func quality(for client: PluginSourceClient, preferred: String? = nil) -> String {
+        let preferred = preferred ?? manager.quality
         let offered = client.qualities
         guard !offered.isEmpty, !offered.contains(preferred) else { return preferred }
         let rank = Self.qualityOrder.firstIndex(of: preferred) ?? 2
@@ -77,21 +77,49 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
             ?? offered.first ?? preferred
     }
 
+    /// A plugin `AudioSource` and how to fetch it.
+    struct ResolvedAudio: Sendable {
+        let source: JSONValue
+        let wholeFile: Bool
+        let quality: String
+        /// Platform that served it (differs from the song's own after 换源).
+        let via: String
+    }
+
     // MARK: Playback
 
     func playableURL(for track: Track) async throws -> URL {
         guard let song = track.remoteSong else { throw PluginError("not-found", "不是在线歌曲") }
         RemoteArtwork.register(track)
-        async let artwork: Bool = RemoteArtwork.ensure(track.id, url: song.coverURL)
 
+        // 1. Downloaded songs play offline.
+        if let local = DownloadManager.shared.localAudioURL(for: song.id) {
+            DownloadManager.shared.restoreArtworkIfNeeded(song.id)
+            return local
+        }
+        async let artwork: Bool = RemoteArtwork.ensure(track.id, url: song.coverURL)
+        // 2. 边听边缓存.
+        if let cached = AudioCache.shared.lookup(song.id) {
+            _ = await artwork
+            return cached
+        }
+        // 3. Resolve through the plugin (own platform, then 换源).
+        let resolved = try await audioSource(for: song, preferredQuality: nil)
+        let url = try await materialize(resolved, songID: song.id)
+        _ = await artwork
+        return url
+    }
+
+    /// Resolves the song's `AudioSource` on its own platform, falling back
+    /// to other platforms' copies. Used by playback and downloads.
+    func audioSource(for song: RemoteSong, preferredQuality: String?) async throws -> ResolvedAudio {
         var ownError: Error?
         if let client = manager.client(for: song.sourceID), client.supports("playback.audio@1", "getAudioSource") {
             do {
-                let q = quality(for: client)
+                let q = quality(for: client, preferred: preferredQuality)
                 let source = try await client.getAudioSource(song.pluginShape, quality: q)
-                let url = try await materialize(source, wholeFile: client.fetchesWholeFile, songID: song.id)
-                _ = await artwork
-                return url
+                return ResolvedAudio(source: source, wholeFile: client.fetchesWholeFile, quality: q,
+                                     via: manager.platform(song.sourceID)?.name ?? song.sourceID)
             } catch {
                 ownError = error
                 let code = (error as? PluginError)?.code ?? ""
@@ -101,9 +129,9 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
             ownError = PluginError("unsupported", "未安装“\(song.sourceID)”平台插件")
         }
         do {
-            let url = try await crossSource(song)
-            _ = await artwork
-            return url
+            let resolved = try await crossSource(song, preferredQuality: preferredQuality)
+            AppLog.shared.add(.info, "播放", "“\(song.title)” 换源到 \(resolved.via)")
+            return resolved
         } catch {
             throw ownError ?? error
         }
@@ -111,31 +139,31 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
 
     /// Plays another platform's copy of the song: source-only plugins get the
     /// song directly, platform plugins search and match title, artist and duration.
-    private func crossSource(_ song: RemoteSong) async throws -> URL {
+    private func crossSource(_ song: RemoteSong, preferredQuality: String?) async throws -> ResolvedAudio {
         let candidates = manager.platformSources.filter { $0.mode != .disabled && $0.canPlay && $0.id != song.sourceID }
         guard !candidates.isEmpty else {
             throw PluginError("no-stream", "没有可用的音源。可以在 设置 → 插件 安装提供音源的插件。")
         }
         let clients: [(PlatformSource, PluginSourceClient, String)] = candidates.compactMap { s in
-            manager.client(for: s.id).map { (s, $0, quality(for: $0)) }
+            manager.client(for: s.id).map { (s, $0, quality(for: $0, preferred: preferredQuality)) }
         }
         let budget: TimeInterval = clients.contains { $0.1.fetchesWholeFile } ? 20 : 12
 
-        enum Outcome: Sendable { case found(JSONValue, Bool, String), failed, deadline }
-        let result: (JSONValue, Bool, String)? = await withTaskGroup(of: Outcome.self) { group in
+        enum Outcome: Sendable { case found(ResolvedAudio), failed, deadline }
+        let result: ResolvedAudio? = await withTaskGroup(of: Outcome.self) { group in
             for (source, client, quality) in clients {
                 group.addTask {
                     do {
                         if source.acceptsForeignSongs {
                             let audio = try await client.getAudioSource(song.foreignShape, quality: quality, timeout: client.fetchesWholeFile ? 20 : 10)
-                            return .found(audio, client.fetchesWholeFile, source.name)
+                            return .found(ResolvedAudio(source: audio, wholeFile: client.fetchesWholeFile, quality: quality, via: source.name))
                         }
                         guard source.canSearch else { return .failed }
                         let artist = song.artists.first?.name ?? ""
                         let page = try await client.searchSongs("\(song.title) \(artist)".trimmingCharacters(in: .whitespaces), limit: 10, offset: 0)
                         guard let match = SongMatcher.best(for: song, in: page.items) else { return .failed }
                         let audio = try await client.getAudioSource(match.pluginShape, quality: quality, timeout: 10)
-                        return .found(audio, client.fetchesWholeFile, source.name)
+                        return .found(ResolvedAudio(source: audio, wholeFile: client.fetchesWholeFile, quality: quality, via: source.name))
                     } catch {
                         return .failed
                     }
@@ -148,9 +176,9 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
             var failures = 0
             while let outcome = await group.next() {
                 switch outcome {
-                case .found(let audio, let whole, let name):
+                case .found(let resolved):
                     group.cancelAll()
-                    return (audio, whole, name)
+                    return resolved
                 case .deadline:
                     group.cancelAll()
                     return nil
@@ -164,30 +192,33 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
             }
             return nil
         }
-        guard let found = result else {
+        guard let result else {
             throw PluginError("no-stream", "其他平台也没有找到可播放的版本")
         }
-        let (audio, wholeFile, name) = found
-        AppLog.shared.add(.info, "播放", "“\(song.title)” 换源到 \(name)")
-        return try await materialize(audio, wholeFile: wholeFile, songID: song.id)
+        return result
     }
 
     /// Turns an `AudioSource` into something AVPlayer can open: the stream
-    /// itself, or a downloaded (and decrypted) local file.
-    private func materialize(_ source: JSONValue, wholeFile: Bool, songID: String) async throws -> URL {
+    /// itself (cached in the background) or a downloaded, decrypted file in
+    /// the audio cache.
+    private func materialize(_ resolved: ResolvedAudio, songID: String) async throws -> URL {
+        let source = resolved.source
         guard let urlText = source["url"]?.nonEmptyString, let url = URL(string: urlText) else {
             throw PluginError("no-stream", "插件没有返回播放地址")
         }
         let encryption = source["encryption"]
         let scheme = encryption?["scheme"]?.stringValue
-        if scheme == nil && !wholeFile && url.scheme?.lowercased().hasPrefix("http") == true {
+        if url.isFileURL { return url }
+        if scheme == nil && !resolved.wholeFile && url.scheme?.lowercased().hasPrefix("http") == true {
+            AudioCache.shared.fill(key: songID, remoteURL: url, format: source["format"]?.stringValue, quality: resolved.quality)
             return url
         }
-        if url.isFileURL { return url }
         let downloaded = try await EncryptedAudio.download(url)
         defer { try? FileManager.default.removeItem(at: downloaded) }
-        return try await EncryptedAudio.prepare(downloaded, scheme: scheme, key: encryption?["key"]?.stringValue,
-                                                format: source["format"]?.stringValue, remoteURL: url, cacheKey: songID)
+        let file = try await EncryptedAudio.prepare(downloaded, scheme: scheme, key: encryption?["key"]?.stringValue,
+                                                    format: source["format"]?.stringValue, remoteURL: url,
+                                                    outputBase: AudioCache.shared.newFileBase(for: songID))
+        return AudioCache.shared.register(file, key: songID, quality: resolved.quality)
     }
 
     func trackDidStart(_ track: Track) {

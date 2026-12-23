@@ -345,33 +345,174 @@ struct SourceModeRow: View {
 
 @MainActor
 struct StorageSettingsView: View {
+    @Environment(LibraryStore.self) private var library
     @State private var plugins = PluginManager.shared
-    @State private var usage: (plugins: Int64, data: Int64, cache: Int64, artwork: Int64) = (0, 0, 0, 0)
+    @State private var downloads = DownloadManager.shared
+    @State private var usage = StorageUsage()
+    @State private var cacheEnabled = AudioCache.shared.isEnabled
+    @State private var cacheLimit = AudioCache.shared.limitMB
+    @State private var confirmDeleteDownloads = false
+    @State private var confirmClearArtwork = false
+
+    struct StorageUsage {
+        var cache: Int64 = 0
+        var cacheCount = 0
+        var downloads: Int64 = 0
+        var artwork: Int64 = 0
+        var lyrics: Int64 = 0
+        var plugins: Int64 = 0
+        var pluginData: Int64 = 0
+        var loaded = false
+
+        var total: Int64 { cache + downloads + artwork + lyrics + plugins + pluginData }
+    }
 
     var body: some View {
         Form {
-            Section("占用") {
-                LabeledContent("已安装插件", value: usage.plugins.byteText)
-                LabeledContent("插件数据", value: usage.data.byteText)
-                LabeledContent("在线音频缓存", value: usage.cache.byteText)
-                LabeledContent("封面缓存", value: usage.artwork.byteText)
-            }
             Section {
-                Button("清除在线音频缓存") {
+                StorageBar(usage: usage)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                usageRow("在线音频缓存", usage.cache, detail: usage.cacheCount > 0 ? "\(usage.cacheCount) 首" : nil, color: .pink)
+                usageRow("已下载歌曲", usage.downloads, detail: "\(downloads.completed.count) 首", color: .purple)
+                usageRow("封面缓存", usage.artwork, color: .orange)
+                usageRow("歌词", usage.lyrics, color: .teal)
+                usageRow("已安装插件", usage.plugins, color: .blue)
+                usageRow("插件数据", usage.pluginData, color: .gray)
+            } header: {
+                Text("占用 · 共 \(usage.total.byteText)")
+            }
+
+            Section {
+                Toggle("边听边缓存", isOn: $cacheEnabled)
+                    .onChange(of: cacheEnabled) { _, on in
+                        AudioCache.shared.isEnabled = on
+                        refresh()
+                    }
+                Picker("缓存上限", selection: $cacheLimit) {
+                    ForEach(CacheLimits.choices, id: \.self) { Text(CacheLimits.title($0)).tag($0) }
+                }
+                .disabled(!cacheEnabled)
+                .onChange(of: cacheLimit) { _, mb in
+                    AudioCache.shared.limitMB = mb
+                    refresh()
+                }
+                Button("清除在线音频缓存", role: .destructive) {
                     plugins.clearAudioCache()
                     refresh()
                 }
+                .disabled(usage.cache == 0)
+            } header: {
+                Text("缓存")
             } footer: {
-                Text("加密音频解密后的文件只保留最近几首，用于重播。")
+                Text("播放过的在线歌曲会保存在本机（加密音频保存解密后的文件），再次播放时不用联网。超过上限时，最久没有播放的歌曲会先被清理。正在播放的歌曲不会被清理。")
+            }
+
+            Section {
+                NavigationLink { DownloadsView() } label: {
+                    HStack {
+                        Text("下载管理")
+                        Spacer()
+                        if downloads.activeCount > 0 {
+                            Text("\(downloads.activeCount) 首进行中").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Picker("默认下载音质", selection: $downloads.quality) {
+                    ForEach(DownloadQualities.tiers, id: \.self) { Text(DownloadQualities.title($0)).tag($0) }
+                }
+                Button("删除全部下载…", role: .destructive) { confirmDeleteDownloads = true }
+                    .disabled(downloads.records.isEmpty)
+            } header: {
+                Text("下载")
+            }
+
+            Section {
+                Button("清除封面缓存", role: .destructive) { confirmClearArtwork = true }
+                    .disabled(usage.artwork == 0)
+            } footer: {
+                Text("只清除在线歌曲的封面，之后会重新下载。本地歌曲和已下载歌曲的封面会保留。")
             }
         }
         .navigationTitle("存储空间")
         .onAppear(perform: refresh)
+        .confirmationDialog("删除全部下载？", isPresented: $confirmDeleteDownloads, titleVisibility: .visible) {
+            Button("删除全部", role: .destructive) {
+                downloads.deleteAll()
+                refresh()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("已下载的歌曲、封面和歌词都会从本机删除。")
+        }
+        .confirmationDialog("清除封面缓存？", isPresented: $confirmClearArtwork, titleVisibility: .visible) {
+            Button("清除", role: .destructive) {
+                clearArtwork()
+                refresh()
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private func usageRow(_ title: String, _ bytes: Int64, detail: String? = nil, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            Text(title)
+            Spacer()
+            if let detail { Text(detail).foregroundStyle(.tertiary) }
+            Text(usage.loaded ? bytes.byteText : "…").foregroundStyle(.secondary).monospacedDigit()
+        }
     }
 
     private func refresh() {
-        let u = plugins.storageUsage
-        usage = (u.plugins, u.data, u.cache, PluginPaths.directorySize(AppPaths.artworkDirectory))
+        let cache = AudioCache.shared.usage
+        let pluginUsage = plugins.storageUsage
+        Task {
+            let sizes = await Task.detached(priority: .userInitiated) {
+                (PluginPaths.directorySize(DownloadManager.directory),
+                 PluginPaths.directorySize(AppPaths.artworkDirectory),
+                 PluginPaths.directorySize(AppPaths.lyricsDirectory))
+            }.value
+            usage = StorageUsage(cache: cache.bytes, cacheCount: cache.count, downloads: sizes.0, artwork: sizes.1,
+                                 lyrics: sizes.2, plugins: pluginUsage.plugins, pluginData: pluginUsage.data, loaded: true)
+        }
+    }
+
+    /// Removes online songs' covers; local files' covers can't be re-read
+    /// from the original file, so they stay. Downloaded covers are restored.
+    private func clearArtwork() {
+        let keep = Set(library.tracks.map { $0.id.uuidString + ".jpg" })
+        let dir = AppPaths.artworkDirectory
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in files where !keep.contains(name) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
+        ArtworkCache.shared.purgeMemory()
+        for record in downloads.completed { downloads.restoreArtworkIfNeeded(record.id) }
+    }
+}
+
+/// Stacked usage bar for 存储空间.
+@MainActor
+struct StorageBar: View {
+    let usage: StorageSettingsView.StorageUsage
+
+    var body: some View {
+        let parts: [(Int64, Color)] = [(usage.cache, .pink), (usage.downloads, .purple), (usage.artwork, .orange),
+                                       (usage.lyrics, .teal), (usage.plugins, .blue), (usage.pluginData, .gray)]
+        let total = max(usage.total, 1)
+        GeometryReader { geo in
+            HStack(spacing: 1) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    if part.0 > 0 {
+                        part.1.frame(width: max(2, geo.size.width * CGFloat(Double(part.0) / Double(total))))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 10)
+        .background(Color.secondary.opacity(0.15))
+        .clipShape(Capsule())
     }
 }
 

@@ -31,6 +31,11 @@ final class ArtworkCache: @unchecked Sendable {
         }
     }
 
+    /// Drops every decoded image (after the files were cleared).
+    func purgeMemory() {
+        cache.removeAllObjects()
+    }
+
     func remove(for trackID: UUID) {
         try? FileManager.default.removeItem(at: AppPaths.artworkURL(for: trackID))
         for size in [64, 200, 400, Self.storedPixelSize] {

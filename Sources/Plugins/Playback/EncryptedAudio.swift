@@ -1,10 +1,9 @@
 import Foundation
 
 /// Download-then-decrypt for `AudioSource.encryption` and `wholeFile`
-/// streams. Decrypted files go to the audio cache; the most recent few are
-/// kept for replay, older ones are removed.
+/// streams. The caller picks where the playable file goes (the LRU audio
+/// cache for playback, the song's folder for downloads).
 enum EncryptedAudio {
-    static let keepRecent = 3
 
     static func download(_ url: URL) async throws -> URL {
         var request = URLRequest(url: url)
@@ -27,10 +26,9 @@ enum EncryptedAudio {
         }
     }
 
-    /// Decrypts (or just keeps) `file`, returning a playable local file.
-    static func prepare(_ file: URL, scheme: String?, key: String?, format: String?, remoteURL: URL, cacheKey: String) async throws -> URL {
-        let safeKey = cacheKey.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
-        let base = PluginPaths.cache.appendingPathComponent(safeKey + "-" + UUID().uuidString.prefix(8))
+    /// Decrypts (or just moves) `file` to `outputBase` + the detected audio
+    /// extension, returning the playable local file. `file` may be consumed.
+    static func prepare(_ file: URL, scheme: String?, key: String?, format: String?, remoteURL: URL, outputBase base: URL) async throws -> URL {
         let result: URL = try await Task.detached(priority: .userInitiated) {
             switch scheme {
             case "qmc"?:
@@ -69,13 +67,17 @@ enum EncryptedAudio {
                 let head = try EncryptedAudio.readHead(file)
                 let ext = QMCDecryptor.detectExtension(head) ?? EncryptedAudio.guessExtension(format: format, url: remoteURL)
                 let output = base.appendingPathExtension(ext)
-                try FileManager.default.copyItem(at: file, to: output)
+                try? FileManager.default.removeItem(at: output)
+                do {
+                    try FileManager.default.moveItem(at: file, to: output)
+                } catch {
+                    try FileManager.default.copyItem(at: file, to: output)
+                }
                 return output
             case let other?:
                 throw PluginError("no-stream", "不支持的音频加密方式：\(other)")
             }
         }.value
-        prune(keeping: result)
         return result
     }
 
@@ -96,19 +98,6 @@ enum EncryptedAudio {
         case "mp3": return "mp3"
         case "flac": return "flac"
         default: return "m4a"
-        }
-    }
-
-    private static func prune(keeping current: URL) {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: PluginPaths.cache, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        let sorted = files.sorted {
-            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return a > b
-        }
-        for file in sorted.dropFirst(keepRecent + 1) where file != current {
-            try? fm.removeItem(at: file)
         }
     }
 }

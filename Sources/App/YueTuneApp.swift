@@ -1,7 +1,27 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+
+/// Receives background `URLSession` events (downloads that finished while
+/// the app was suspended or closed).
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == DownloadTransport.identifier else {
+            completionHandler()
+            return
+        }
+        DownloadManager.shared.backgroundCompletion = completionHandler
+        DownloadManager.shared.bootstrap()
+    }
+}
+#endif
 
 @main
 struct YueTuneApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    #endif
     @State private var library: LibraryStore
     @State private var player: PlayerService
     @State private var ui = UIState()

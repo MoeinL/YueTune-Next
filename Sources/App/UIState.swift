@@ -28,6 +28,33 @@ final class UIState {
         showSettings = true
     }
 
+    /// Songs waiting for the download quality choice.
+    var downloadRequest: [Track]?
+    /// Page to push on the visible navigation stack (from the player menu).
+    var routeRequest: AppRouteRequest?
+
+    /// Downloads online songs, asking for the quality first when 下载前选择音质 is on.
+    func requestDownload(_ tracks: [Track]) {
+        let online = tracks.filter(\.isRemote)
+        guard !online.isEmpty else {
+            PluginUI.shared.toast("本地歌曲无需下载")
+            return
+        }
+        let downloads = DownloadManager.shared
+        if downloads.askQuality {
+            downloadRequest = online
+        } else {
+            let added = downloads.enqueue(online)
+            PluginUI.shared.toast(added > 0 ? "已加入下载：\(added) 首" : "已经下载过了")
+        }
+    }
+
+    /// Closes the player and opens a page in the visible tab / column.
+    func open(_ route: AppRoute) {
+        showNowPlaying = false
+        routeRequest = AppRouteRequest(route: route)
+    }
+
     /// Pending "new playlist" / "rename playlist" prompt.
     var playlistPrompt: PlaylistPrompt?
     var playlistPromptName = ""
@@ -68,6 +95,20 @@ struct AlbumRoute: Hashable { let id: String }
 struct ArtistRoute: Hashable { let name: String }
 struct PlaylistRoute: Hashable { let id: UUID }
 
+/// Any page the app can push from outside a navigation stack.
+enum AppRoute: Hashable {
+    case online(OnlineRoute)
+    case album(AlbumRoute)
+    case artist(ArtistRoute)
+    case downloads
+    case downloaded
+}
+
+struct AppRouteRequest: Equatable {
+    let id = UUID()
+    let route: AppRoute
+}
+
 enum SidebarItem: Hashable {
     case home
     case songs
@@ -75,5 +116,7 @@ enum SidebarItem: Hashable {
     case artists
     case playlists
     case search
+    case downloaded
+    case downloads
     case playlist(UUID)
 }

@@ -129,7 +129,16 @@ final class LyricsSourceStore {
             }
         }
 
-        // 2. Every enabled lyric source (own platform first, others by search).
+        // 1b. Lyrics saved with a download (works offline).
+        if let song = track.remoteSong, let saved = await DownloadManager.shared.savedLyrics(for: song.id) {
+            guard !Task.isCancelled else { return }
+            add(LyricsCandidate(id: "download", providerKey: "download", origin: .local,
+                                sourceName: "已下载的歌词", detail: "\(track.title) – \(track.artist)",
+                                lyrics: saved, score: LyricsScoring.score(saved, origin: .local, trackDuration: duration)))
+        }
+
+        // 2. Every enabled lyric source (own platform first, others by
+        // search), plus LRCLIB as a low-ranked fallback.
         let target = track.remoteSong ?? Self.pseudoSong(for: track)
         let jobs = lyricJobs(for: target)
         await withTaskGroup(of: [LyricsCandidate].self) { group in
@@ -137,6 +146,9 @@ final class LyricsSourceStore {
                 group.addTask { @MainActor in
                     await Self.run(job, target: target, duration: duration)
                 }
+            }
+            group.addTask { @MainActor in
+                await Self.lrclib(track: track, duration: duration)
             }
             for await found in group {
                 guard !Task.isCancelled else { return }
@@ -212,6 +224,19 @@ final class LyricsSourceStore {
                                        score: LyricsScoring.score(lyrics, origin: .amll, trackDuration: duration) - penalty))
         }
         return out
+    }
+
+    /// LRCLIB (lrclib.net) lookup by title / artist / album / duration.
+    private static func lrclib(track: Track, duration: TimeInterval) async -> [LyricsCandidate] {
+        guard let record = await LRCLIBClient.find(title: track.title, artist: track.artist,
+                                                   album: track.album, duration: duration),
+              !Task.isCancelled else { return [] }
+        let lyrics = await Task.detached(priority: .userInitiated) { LRCLIB.lyrics(from: record) }.value
+        guard !lyrics.isEmpty else { return [] }
+        let match = LRCLIB.score(record, title: track.title, artist: track.artist, duration: duration) ?? 0
+        return [LyricsCandidate(id: "lrclib:\(record.id)", providerKey: "lrclib", origin: .lrclib, sourceName: "LRCLIB",
+                                detail: "\(record.trackName) – \(record.artistName)", lyrics: lyrics,
+                                score: LyricsScoring.score(lyrics, origin: .lrclib, trackDuration: duration) + min(match, 8) * 0.5)]
     }
 
     nonisolated static func auxiliary(_ lyrics: Lyrics, _ path: KeyPath<LyricLine, String?>) -> Lyrics {

@@ -102,6 +102,9 @@ struct NowPlayingView: View {
                 if let track = player.currentTrack {
                     Button("收藏到歌单…", systemImage: "text.badge.plus") { ui.collectTracks = [track] }
                     Button("查看评论", systemImage: "text.bubble") { ui.commentsTrack = track }
+                    DownloadMenuItems(track: track)
+                    Divider()
+                    PlayerLinkItems(track: track)
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -270,5 +273,43 @@ struct NowPlayingView: View {
         }
         .buttonStyle(.plain)
         .opacity(0.85)
+    }
+}
+
+/// 查看专辑 / 查看歌手 in the player menu: closes the player and opens the
+/// page in the visible tab (online pages for plugin songs, library pages
+/// for local files).
+@MainActor
+struct PlayerLinkItems: View {
+    let track: Track
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        if let song = track.remoteSong {
+            if let album = RemoteCollection.album(of: song) {
+                Button("查看专辑", systemImage: "square.stack") { ui.open(.online(.collection(album))) }
+            }
+            let credits = song.artists.filter { $0.id?.isEmpty == false }
+            if credits.count == 1, let credit = credits.first {
+                Button("查看歌手", systemImage: "music.mic") {
+                    ui.open(.online(.collection(.artist(sourceID: song.sourceID, id: credit.id ?? "", name: credit.name))))
+                }
+            } else if credits.count > 1 {
+                Menu("查看歌手", systemImage: "music.mic") {
+                    ForEach(credits, id: \.name) { credit in
+                        Button(credit.name) {
+                            ui.open(.online(.collection(.artist(sourceID: song.sourceID, id: credit.id ?? "", name: credit.name))))
+                        }
+                    }
+                }
+            }
+        } else {
+            Button("查看专辑", systemImage: "square.stack") {
+                ui.open(.album(AlbumRoute(id: "\(track.albumGroupingArtist)\u{1F}\(track.album)")))
+            }
+            Button("查看歌手", systemImage: "music.mic") {
+                ui.open(.artist(ArtistRoute(name: track.artist)))
+            }
+        }
     }
 }
