@@ -68,8 +68,9 @@ struct SettingsView: View {
                     NavigationLink { GeneralSettingsView() } label: {
                         SettingsRowLabel(title: "通用", systemImage: "gearshape")
                     }
-                    NavigationLink { AutoMixPlaceholderView() } label: {
-                        SettingsRowLabel(title: "AutoMix", systemImage: "point.topleft.down.to.point.bottomright.curvepath", value: "未开启")
+                    NavigationLink { AutoMixSettingsView() } label: {
+                        SettingsRowLabel(title: "AutoMix", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                                         value: AutoMixPreferences.shared.settings.enabled ? "已开启" : "未开启")
                     }
                 }
 
@@ -230,20 +231,6 @@ struct SignedOutCardView: View {
                 .opacity(0.75)
         }
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
-    }
-}
-
-// MARK: - Placeholders
-
-@MainActor
-struct AutoMixPlaceholderView: View {
-    var body: some View {
-        ContentUnavailableView {
-            Label("AutoMix", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-        } description: {
-            Text("歌曲之间自动混音过渡将在后续版本提供。")
-        }
-        .navigationTitle("AutoMix")
     }
 }
 

@@ -204,9 +204,13 @@ struct NowPlayingView: View {
     private var trackInfo: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(player.currentTrack?.title ?? "未在播放")
-                    .font(.title3.bold())
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(player.currentTrack?.title ?? "未在播放")
+                        .font(.title3.bold())
+                        .lineLimit(1)
+                    if player.isAutoMixing { AutoMixBadge() }
+                }
+                .animation(.spring(duration: 0.3), value: player.isAutoMixing)
                 Text(player.currentTrack.map { "\($0.artist) — \($0.album)" } ?? " ")
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.75))

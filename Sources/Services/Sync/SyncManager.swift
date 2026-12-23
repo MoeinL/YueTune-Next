@@ -310,6 +310,11 @@ final class SyncManager {
                 docs[category] = historyDocument()
                 continue
             }
+            if category == .listening {
+                let stats = ListeningStatsStore.shared
+                docs[category] = SyncListening.document(events: stats.events, clearedAt: stats.clearedAt, device: device)
+                continue
+            }
             let previous = state.ledger[category.rawValue] ?? SyncDocument()
             // The first sync of settings lets the values already in the cloud win.
             let stampDate = category == .settings && previous.isEmpty ? Date(timeIntervalSince1970: 0) : now
@@ -344,7 +349,7 @@ final class SyncManager {
                 guard let key = songKey(id) else { continue }
                 out[key] = library.track(withID: id)?.remote.map(Self.remoteJSON) ?? .bool(true)
             }
-        case .history:
+        case .history, .listening:
             break
         case .settings:
             for key in Self.syncedSettingKeys {
@@ -480,6 +485,22 @@ final class SyncManager {
                     let added = Set(after).subtracting(before).count
                     if added > 0 { parts.append("播放记录新增 \(added)") }
                     history.replace(with: entries, clearedAt: SyncHistory.clearedAt(doc))
+                }
+
+            case .listening:
+                let stats = ListeningStatsStore.shared
+                let synced = SyncListening.events(doc)
+                let cleared = SyncListening.clearedAt(doc)
+                let local = stats.events
+                // Plays recorded while the sync ran stay (longer copy of a play wins).
+                let kept = local.filter { e in cleared.map { e.startedAt > $0 } ?? true }
+                let merged = SyncListening.merge(synced, kept)
+                let before = Set(local.map { "\($0.id)@\($0.played)" })
+                let after = Set(merged.map { "\($0.id)@\($0.played)" })
+                if before != after || stats.clearedAt.map(SyncMerge.rounded) != cleared {
+                    let added = Set(merged.map(\.id)).subtracting(local.map(\.id)).count
+                    if added > 0 { parts.append("听歌统计新增 \(added)") }
+                    stats.replace(with: merged, clearedAt: cleared ?? stats.clearedAt)
                 }
 
             case .settings:

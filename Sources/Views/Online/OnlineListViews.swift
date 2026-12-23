@@ -302,6 +302,18 @@ struct RemoteProfileView: View {
             if client?.supports("library@1", "getRecentSongs") == true {
                 profileLink("最近播放", "clock.fill", .songs(sourceID: sourceID, kind: .recent, title: "最近播放"))
             }
+            NavigationLink { ListeningReportView() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.bar.xaxis").foregroundStyle(Color.accentColor).frame(width: 26)
+                    Text("听歌报告")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             if client?.supports("library@1", "getUserAlbums") == true {
                 profileLink("收藏的专辑", "square.stack.fill", .grid(sourceID: sourceID, kind: .userAlbums, title: "收藏的专辑"))
             }

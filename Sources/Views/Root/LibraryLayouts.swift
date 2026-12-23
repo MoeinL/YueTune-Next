@@ -33,6 +33,7 @@ struct SplitLibraryView: View {
         case .downloaded: DownloadedSongsView()
         case .downloads: DownloadsView()
         case .recent: RecentlyPlayedView()
+        case .report: ListeningReportView()
         case .playlist(let id): PlaylistDetailView(playlistID: id)
         }
     }
@@ -55,6 +56,7 @@ struct SidebarView: View {
                 Label("专辑", systemImage: "square.stack").tag(SidebarItem.albums)
                 Label("艺人", systemImage: "music.mic").tag(SidebarItem.artists)
                 Label("最近播放", systemImage: "clock").tag(SidebarItem.recent)
+                Label("听歌报告", systemImage: "chart.bar.xaxis").tag(SidebarItem.report)
                 Label("已下载", systemImage: "arrow.down.circle").tag(SidebarItem.downloaded)
                 Label("下载管理", systemImage: "arrow.down.to.line.circle").tag(SidebarItem.downloads)
                     .badge(DownloadManager.shared.activeCount)
@@ -145,6 +147,12 @@ struct LibraryHubView: View {
             Section {
                 NavigationLink { RecentlyPlayedView() } label: {
                     hubRow("最近播放", "clock", PlayHistoryStore.shared.entries.count)
+                }
+                NavigationLink { ListeningReportView() } label: {
+                    HStack {
+                        Image(systemName: "chart.bar.xaxis").foregroundStyle(Color.accentColor).frame(width: 28)
+                        Text("听歌报告")
+                    }
                 }
                 NavigationLink(value: OfflineRoute.downloaded) {
                     hubRow("已下载", "arrow.down.circle", DownloadManager.shared.completed.count)

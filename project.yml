@@ -160,6 +160,8 @@ targets:
       - path: Sources/Services/Offline/CacheIndex.swift
       - path: Sources/Services/Sync/SyncCore.swift
       - path: Sources/Services/Sync/EntitlementsReader.swift
+      - path: Sources/Services/AutoMix/AutoMixCore.swift
+      - path: Sources/Services/Stats/ListeningStatsCore.swift
       - path: Sources/Plugins/Core
       - path: Sources/Plugins/Runtime/HostCrypto.swift
       - path: Sources/Plugins/LX/LXRuntime.swift

@@ -17,10 +17,13 @@ struct MiniPlayerBar: View {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    Text(track.artist)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if player.isAutoMixing { AutoMixBadge(compact: true) }
+                        Text(track.artist)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 8)
@@ -76,5 +79,26 @@ private struct MiniProgressLine: View {
                 .frame(width: geo.size.width * player.progress, height: 2)
         }
         .frame(height: 2)
+    }
+}
+
+/// Small "AutoMix" capsule shown while two songs overlap.
+@MainActor
+struct AutoMixBadge: View {
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                .symbolEffect(.pulse, isActive: true)
+            Text("AutoMix")
+        }
+        .font(compact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, compact ? 2 : 3)
+        .background(Color.accentColor.gradient, in: Capsule())
+        .transition(.scale.combined(with: .opacity))
+        .accessibilityLabel("AutoMix 过渡中")
     }
 }

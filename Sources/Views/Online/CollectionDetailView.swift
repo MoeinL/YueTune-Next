@@ -140,18 +140,19 @@ struct CoverHeader<Actions: View>: View {
 @MainActor
 struct RemotePlayButtons: View {
     let songs: [RemoteSong]
+    var context: QueueContext = .other
     @Environment(PlayerService.self) private var player
 
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                player.playRemote(songs, startAt: 0, shuffled: false)
+                player.playRemote(songs, startAt: 0, shuffled: false, context: context)
             } label: {
                 Label("播放全部", systemImage: "play.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             Button {
-                player.shufflePlayRemote(songs)
+                player.shufflePlayRemote(songs, context: context)
             } label: {
                 Label("随机播放", systemImage: "shuffle").frame(maxWidth: .infinity)
             }
@@ -168,6 +169,7 @@ struct RemotePlayButtons: View {
 struct RemoteSongList: View {
     let songs: [RemoteSong]
     var numbered = true
+    var context: QueueContext = .other
     var onReachEnd: (() -> Void)?
     @Environment(PlayerService.self) private var player
 
@@ -186,7 +188,7 @@ struct RemoteSongList: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
-                .onTapGesture { player.playRemote(songs, startAt: index) }
+                .onTapGesture { player.playRemote(songs, startAt: index, context: context) }
                 .contextMenu { RemoteSongMenu(song: song) }
                 .onAppear { if index == songs.count - 1 { onReachEnd?() } }
                 Divider().padding(.leading, numbered ? 102 : 72)
@@ -219,7 +221,7 @@ struct RemoteCollectionView: View {
                             subtitle: subtitleText, detail: detailText, description: current.descriptionText,
                             sourceID: collection.sourceID) {
                     VStack(spacing: 10) {
-                        RemotePlayButtons(songs: songs)
+                        RemotePlayButtons(songs: songs, context: .collection)
                         HStack(spacing: 18) {
                             if canSubscribe {
                                 Button {
@@ -252,7 +254,7 @@ struct RemoteCollectionView: View {
                     if songs.isEmpty {
                         Text("没有歌曲").foregroundStyle(.secondary).padding(30)
                     } else {
-                        RemoteSongList(songs: Array(songs.prefix(shown)), numbered: true) {
+                        RemoteSongList(songs: Array(songs.prefix(shown)), numbered: true, context: .collection) {
                             if shown < songs.count { shown += 100 }
                         }
                     }

@@ -87,7 +87,7 @@ struct PlaylistDetailView: View {
                     Text(Formatting.summary(count: tracks.count, duration: tracks.reduce(0) { $0 + $1.duration }))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    PlayShuffleButtons(tracks: tracks)
+                    PlayShuffleButtons(tracks: tracks, context: .collection)
                 }
                 .listRowSeparator(.hidden)
                 .padding(.vertical, 6)
@@ -103,7 +103,7 @@ struct PlaylistDetailView: View {
 
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track)
-                        .onTapGesture { player.play(tracks, startAt: index) }
+                        .onTapGesture { player.play(tracks, startAt: index, context: .collection) }
                         .contextMenu {
                             TrackContextMenu(track: track) {
                                 library.removeTracks(at: IndexSet(integer: index), fromPlaylist: playlist.id)

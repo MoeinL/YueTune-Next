@@ -68,8 +68,8 @@ struct AlbumCard: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            Button("播放", systemImage: "play") { player.play(album.tracks) }
-            Button("随机播放", systemImage: "shuffle") { player.shufflePlay(album.tracks) }
+            Button("播放", systemImage: "play") { player.play(album.tracks, context: .collection) }
+            Button("随机播放", systemImage: "shuffle") { player.shufflePlay(album.tracks, context: .collection) }
             Button("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(album.tracks) }
             Button("添加到播放队列", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue(album.tracks) }
             AddToPlaylistMenu(trackIDs: album.tracks.map(\.id))
@@ -102,7 +102,7 @@ struct AlbumDetailView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    PlayShuffleButtons(tracks: album.tracks)
+                    PlayShuffleButtons(tracks: album.tracks, context: .collection)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
@@ -110,7 +110,7 @@ struct AlbumDetailView: View {
 
                 ForEach(Array(album.tracks.enumerated()), id: \.element.id) { index, track in
                     TrackRow(track: track, showsAlbum: false, number: track.trackNumber ?? index + 1)
-                        .onTapGesture { player.play(album.tracks, startAt: index) }
+                        .onTapGesture { player.play(album.tracks, startAt: index, context: .collection) }
                         .contextMenu { TrackContextMenu(track: track) }
                 }
             }

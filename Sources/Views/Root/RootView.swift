@@ -81,6 +81,7 @@ struct RootView: View {
                 }
             case .background:
                 AppLifecycle.wasBackground = true
+                player.checkpointListening()
                 PerformanceMonitor.shared.enterBackground()
                 AppLog.shared.add(.info, LogCategory.playback, "app background \(player.stateSummary)")
                 AppLog.shared.flush()

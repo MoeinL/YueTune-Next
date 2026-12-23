@@ -120,17 +120,18 @@ struct AddToPlaylistMenu: View {
 struct PlayShuffleButtons: View {
     @Environment(PlayerService.self) private var player
     let tracks: [Track]
+    var context: QueueContext = .other
 
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                player.play(tracks, startAt: 0, shuffled: false)
+                player.play(tracks, startAt: 0, shuffled: false, context: context)
             } label: {
                 Label("播放", systemImage: "play.fill")
                     .frame(maxWidth: .infinity)
             }
             Button {
-                player.shufflePlay(tracks)
+                player.shufflePlay(tracks, context: context)
             } label: {
                 Label("随机播放", systemImage: "shuffle")
                     .frame(maxWidth: .infinity)

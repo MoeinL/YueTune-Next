@@ -26,6 +26,10 @@ final class PlayerService {
     private(set) var currentLyricIndex: Int?
     /// `true` while an online song's stream is being resolved by its plugin.
     private(set) var isResolving = false
+    /// `true` while AutoMix overlaps two songs (player indicator).
+    private(set) var isAutoMixing = false
+    /// How the current queue was started (AutoMix 「只在歌单/专辑连续播放时启用」).
+    private(set) var queueContext: QueueContext = .other
     var errorMessage: String?
 
     var currentEntry: QueueEntry? {
@@ -76,6 +80,11 @@ final class PlayerService {
     @ObservationIgnored private var preloadedItem: AVPlayerItem?
     @ObservationIgnored private var preloadedEntryID: UUID?
     @ObservationIgnored private var itemURLs: [ObjectIdentifier: URL] = [:]
+    /// Playable URL of every item (local, cached, decrypted or stream), for AutoMix.
+    @ObservationIgnored private var itemPlayableURLs: [ObjectIdentifier: URL] = [:]
+    /// The play being listened to now (听歌报告).
+    @ObservationIgnored private var listenSession: ListeningSession?
+    @ObservationIgnored private var mix = AutoMixState()
 
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -113,8 +122,9 @@ final class PlayerService {
 
     /// Replaces the queue with `tracks` and starts at `index`.
     /// - Parameter shuffled: overrides the current shuffle setting when non-nil.
-    func play(_ tracks: [Track], startAt index: Int = 0, shuffled: Bool? = nil) {
+    func play(_ tracks: [Track], startAt index: Int = 0, shuffled: Bool? = nil, context: QueueContext = .other) {
         guard !tracks.isEmpty else { return }
+        queueContext = context
         let entries = tracks.map { QueueEntry(track: $0) }
         let start = min(max(index, 0), entries.count - 1)
         if let shuffled, shuffled != shuffleEnabled {
@@ -136,9 +146,9 @@ final class PlayerService {
     }
 
     /// Shuffles all `tracks` and starts from a random one.
-    func shufflePlay(_ tracks: [Track]) {
+    func shufflePlay(_ tracks: [Track], context: QueueContext = .other) {
         guard !tracks.isEmpty else { return }
-        play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffled: true)
+        play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffled: true, context: context)
     }
 
     /// Plays the queue entry with `id`.
@@ -163,12 +173,15 @@ final class PlayerService {
         audioSession.activate()
         player.play()
         isPlaying = true
+        resumeTransition()
         publishNowPlaying()
     }
 
     func pause() {
         player.pause()
         isPlaying = false
+        pauseTransition()
+        listenSession?.lastTick = nil
         publishNowPlaying()
     }
 
@@ -211,6 +224,7 @@ final class PlayerService {
     func seek(to time: TimeInterval) {
         guard currentItem != nil else { return }
         let target = max(0, duration > 0 ? min(time, duration) : time)
+        abortAutoMix(reason: "跳转进度")
         isSeeking = true
         currentTime = target
         updateLyricIndex()
@@ -225,7 +239,10 @@ final class PlayerService {
     }
 
     func stop() {
+        abortAutoMix(reason: nil)
+        finishListening(completed: false)
         player.pause()
+        player.volume = 1
         lyricsTask?.cancel()
         resolveTask?.cancel()
         preloadTask?.cancel()
@@ -389,6 +406,9 @@ final class PlayerService {
     // MARK: - Item management
 
     private func loadCurrent(autoplay: Bool) {
+        abortAutoMix(reason: nil)
+        finishListening(completed: false)
+        player.volume = 1
         lyricsTask?.cancel()
         resolveTask?.cancel()
         preloadTask?.cancel()
@@ -406,6 +426,7 @@ final class PlayerService {
         }
         currentTime = 0
         duration = entry.track.duration
+        beginListening(entry.track)
         if autoplay { onTrackStarted?(entry.track) }
 
         if entry.track.isRemote {
@@ -463,6 +484,7 @@ final class PlayerService {
                 AppLog.shared.add(.info, LogCategory.playback,
                                   String(format: "音源就绪 “%@”（%@，%.1fs）", track.title, kind, Date().timeIntervalSince(started)))
                 let item = AVPlayerItem(asset: AVURLAsset(url: url))
+                self.itemPlayableURLs[ObjectIdentifier(item)] = url
                 self.currentItem = item
                 self.player.insert(item, after: nil)
                 self.preloadNext()
@@ -498,9 +520,11 @@ final class PlayerService {
                   let next = self.naturalNextIndex(after: index), self.queue[next].id == entryID else { return }
             let item = AVPlayerItem(asset: AVURLAsset(url: url))
             if self.player.canInsert(item, after: current) {
+                self.itemPlayableURLs[ObjectIdentifier(item)] = url
                 self.player.insert(item, after: current)
                 self.preloadedItem = item
                 self.preloadedEntryID = entryID
+                self.requestAutoMixAnalyses()
             }
         }
     }
@@ -511,10 +535,12 @@ final class PlayerService {
         scopes.retain(url)
         let item = AVPlayerItem(asset: AVURLAsset(url: url))
         itemURLs[ObjectIdentifier(item)] = url
+        itemPlayableURLs[ObjectIdentifier(item)] = url
         return item
     }
 
     private func releaseItem(_ item: AVPlayerItem?) {
+        if let item { itemPlayableURLs[ObjectIdentifier(item)] = nil }
         guard let item, let url = itemURLs.removeValue(forKey: ObjectIdentifier(item)) else { return }
         scopes.release(url)
     }
@@ -529,6 +555,7 @@ final class PlayerService {
     /// Keeps exactly one upcoming item in the `AVQueuePlayer` for gapless playback.
     private func preloadNext() {
         preloadTask?.cancel()
+        cancelAutoMixArm()
         if let preloadedItem {
             player.remove(preloadedItem)
             releaseItem(preloadedItem)
@@ -551,6 +578,7 @@ final class PlayerService {
             player.insert(item, after: currentItem)
             preloadedItem = item
             preloadedEntryID = entry.id
+            requestAutoMixAnalyses()
         } else {
             releaseItem(item)
         }
@@ -603,6 +631,8 @@ final class PlayerService {
             }
         }
         updateLyricIndex()
+        tickListening()
+        autoMixTick()
     }
 
     private func handleCurrentItemChange() {
@@ -610,7 +640,8 @@ final class PlayerService {
         if item === currentItem { return }
 
         if let item, item === preloadedItem {
-            // Natural advance to the preloaded item.
+            // Natural advance to the preloaded item (or an AutoMix hand-off).
+            finishListening(completed: true)
             releaseItem(currentItem)
             currentItem = item
             preloadedItem = nil
@@ -618,9 +649,10 @@ final class PlayerService {
                 currentIndex = index
             }
             preloadedEntryID = nil
-            currentTime = 0
+            currentTime = mix.active != nil ? (mix.active?.plan.incomingStart ?? 0) : 0
             duration = currentTrack?.duration ?? 0
             if let track = currentTrack {
+                beginListening(track)
                 onTrackStarted?(track)
                 loadLyrics(for: track)
                 if track.isRemote { remoteResolver?.trackDidStart(track) }
@@ -649,6 +681,10 @@ final class PlayerService {
     private func handleItemDidEnd(_ item: AVPlayerItem?) {
         guard let item, item === currentItem else { return }
         if repeatMode == .one {
+            if let track = currentTrack {
+                finishListening(completed: true)
+                beginListening(track)
+            }
             player.seek(to: .zero) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.isPlaying else { return }
@@ -744,5 +780,321 @@ final class PlayerService {
             repeatMode: repeatMode,
             shuffle: shuffleEnabled
         )
+    }
+}
+
+// MARK: - AutoMix
+
+/// AutoMix bookkeeping for the current song.
+struct AutoMixState {
+    struct Active {
+        var plan: TransitionPlan
+        var tail: OutgoingTail
+        var resumedAt: Date
+        var elapsedBefore: Double = 0
+        var paused = false
+        var tailStopped = false
+        var timer: Timer?
+        var token: UUID
+    }
+
+    /// Item the plan / analyses belong to.
+    var plannedItem: ObjectIdentifier?
+    var plan: TransitionPlan?
+    /// How many of the two analyses the plan used (re-planned when more arrive).
+    var planQuality = -1
+    var armed = false
+    var preparedTail: OutgoingTail?
+    var preSeekedItem: AVPlayerItem?
+    var triggerToken: UUID?
+    var skippedItem: ObjectIdentifier?
+    var analysisRequested: Set<String> = []
+    var lateRequestItem: ObjectIdentifier?
+    var active: Active?
+}
+
+extension PlayerService {
+    private var autoMixSettings: AutoMixSettings { AutoMixPreferences.shared.settings }
+
+    /// Local playable file of the current song (local, downloaded, decrypted or cached stream).
+    private func outgoingFileURL() -> URL? {
+        guard let item = currentItem else { return nil }
+        if let url = itemPlayableURLs[ObjectIdentifier(item)], url.isFileURL { return url }
+        if let song = currentTrack?.remoteSong, AudioCache.shared.contains(song.id) {
+            return AudioCache.shared.lookup(song.id)
+        }
+        return nil
+    }
+
+    private var preloadedEntry: QueueEntry? {
+        guard let id = preloadedEntryID else { return nil }
+        return queue.first { $0.id == id }
+    }
+
+    /// Starts background analysis of the current and the next song when their files are local.
+    func requestAutoMixAnalyses() {
+        guard autoMixSettings.enabled else { return }
+        let store = AutoMixAnalysisStore.shared
+        if let track = currentTrack, let url = outgoingFileURL() {
+            let key = AutoMixAnalysisStore.key(for: track)
+            if !mix.analysisRequested.contains(key) || store.cached(key) == nil {
+                mix.analysisRequested.insert(key)
+                store.analyze(key: key, url: url, title: track.title)
+            }
+        }
+        if let next = preloadedItem, let entry = preloadedEntry,
+           let url = itemPlayableURLs[ObjectIdentifier(next)], url.isFileURL {
+            let key = AutoMixAnalysisStore.key(for: entry.track)
+            if !mix.analysisRequested.contains(key) {
+                mix.analysisRequested.insert(key)
+                store.analyze(key: key, url: url, title: entry.track.title)
+            }
+        }
+    }
+
+    func autoMixTick() {
+        let settings = autoMixSettings
+        guard settings.enabled, mix.active == nil, isPlaying, repeatMode != .one,
+              let item = currentItem, let track = currentTrack, duration > 8 else { return }
+        if settings.onlyInCollections && queueContext != .collection { return }
+        let id = ObjectIdentifier(item)
+        if mix.skippedItem == id { return }
+        let remaining = duration - currentTime
+        if mix.plannedItem != id && mix.lateRequestItem != id && remaining < 40 {
+            // Streams may have finished caching by now.
+            mix.lateRequestItem = id
+            requestAutoMixAnalyses()
+        }
+        guard let next = preloadedItem, next.status == .readyToPlay, let nextEntry = preloadedEntry else { return }
+
+        let store = AutoMixAnalysisStore.shared
+        if !mix.armed && remaining < 30 {
+            let outA = store.cached(AutoMixAnalysisStore.key(for: track))
+            let inA = store.cached(AutoMixAnalysisStore.key(for: nextEntry.track))
+            let quality = (outA != nil ? 1 : 0) + (inA != nil ? 1 : 0)
+            if mix.plannedItem != id || quality > mix.planQuality {
+                let nextLength: Double? = {
+                    let d = next.duration.seconds
+                    if d.isFinite, d > 0 { return d }
+                    return nextEntry.track.duration > 0 ? nextEntry.track.duration : nil
+                }()
+                mix.plan = TransitionPlanner.plan(outgoingDuration: duration, outgoing: outA, incoming: inA,
+                                                  incomingDuration: nextLength, settings: settings,
+                                                  canStretch: outgoingFileURL() != nil)
+                mix.plannedItem = id
+                mix.planQuality = quality
+            }
+        }
+        guard !mix.armed, mix.plannedItem == id, let plan = mix.plan else { return }
+        let lead = plan.outgoingStart - currentTime
+        guard lead <= 3 else { return }
+        if lead < -0.5 {
+            // Seeked past the transition point: let gapless playback finish this song.
+            mix.skippedItem = id
+            AppLog.shared.add(.info, LogCategory.playback, "AutoMix 跳过 “\(track.title)”：已越过过渡起点")
+            return
+        }
+        armAutoMix(plan, next: next, itemID: id)
+    }
+
+    private func armAutoMix(_ plan: TransitionPlan, next: AVPlayerItem, itemID: ObjectIdentifier) {
+        mix.armed = true
+        var plan = plan
+        let tail: OutgoingTail
+        if let file = outgoingFileURL(), let engineTail = EngineTail(url: file, maxSeconds: plan.duration * 1.1 + 1) {
+            tail = engineTail
+        } else if let item = currentItem, let url = itemPlayableURLs[ObjectIdentifier(item)] {
+            tail = PlayerTail(url: url, preparedAt: plan.outgoingStart)
+            plan.outgoingRate = 1
+            plan.rateRamp = 0
+            plan.filterSweep = false
+            if plan.beatAligned {
+                plan.beatAligned = false
+                plan.incomingStart = autoMixSettings.skipSilence ? max(0, plan.incomingStart) : 0
+            }
+        } else {
+            mix.skippedItem = itemID
+            return
+        }
+        mix.plan = plan
+        mix.preparedTail = tail
+        if plan.incomingStart > 0.02 {
+            next.seek(to: CMTime(seconds: plan.incomingStart, preferredTimescale: 44_100),
+                      toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+            mix.preSeekedItem = next
+        }
+        scheduleAutoMixTrigger()
+    }
+
+    private func scheduleAutoMixTrigger() {
+        guard let plan = mix.plan else { return }
+        let token = UUID()
+        mix.triggerToken = token
+        let delay = max(0, plan.outgoingStart - playbackTime())
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated { self?.fireAutoMix(token) }
+        }
+    }
+
+    private func fireAutoMix(_ token: UUID) {
+        guard mix.triggerToken == token, mix.active == nil, let plan = mix.plan, let tail = mix.preparedTail,
+              let outgoing = currentItem, ObjectIdentifier(outgoing) == mix.plannedItem,
+              let next = preloadedItem, let nextEntry = preloadedEntry else { return }
+        let pos = playbackTime()
+        if !isPlaying || pos < plan.outgoingStart - 0.03 {
+            // Paused (or the clock drifted): try again shortly.
+            let token = UUID()
+            mix.triggerToken = token
+            let wait = isPlaying ? max(0.02, plan.outgoingStart - pos) : 0.5
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                MainActor.assumeIsolated { self?.fireAutoMix(token) }
+            }
+            return
+        }
+        guard tail.start(at: pos) else {
+            AppLog.shared.add(.warn, LogCategory.playback, "AutoMix 无法开始过渡，改为普通切换")
+            cancelAutoMixArm()
+            mix.skippedItem = ObjectIdentifier(outgoing)
+            return
+        }
+        let outgoingTitle = currentTrack?.title ?? ""
+        finishListening(completed: false)
+        tail.apply(gain: Crossfade.outgoingGain(0, trimDB: plan.outgoingTrimDB), rate: 1,
+                   cutoff: plan.filterSweep ? Crossfade.sweepCutoff(0) : nil)
+        player.volume = 0
+        mix.preparedTail = nil
+        mix.preSeekedItem = nil
+        let activeToken = UUID()
+        mix.active = AutoMixState.Active(plan: plan, tail: tail, resumedAt: Date(), token: activeToken)
+        isAutoMixing = true
+        _ = next
+        player.advanceToNextItem()
+        player.play()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.autoMixRampTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        mix.active?.timer = timer
+        let kind = tail.supportsEffects ? "引擎" : "流媒体淡入淡出"
+        var details = String(format: "%.1fs，出 %.1fs → 入 %.1fs", plan.duration, pos, plan.incomingStart)
+        if plan.outgoingTrimDB != 0 || plan.incomingTrimDB != 0 {
+            details += String(format: "，增益 %.1f/%.1f dB", plan.outgoingTrimDB, plan.incomingTrimDB)
+        }
+        if plan.filterSweep { details += "，滤波扫频" }
+        if !plan.reason.isEmpty { details += "，" + plan.reason }
+        AppLog.shared.add(.info, LogCategory.playback, "AutoMix 过渡 “\(outgoingTitle)” → “\(nextEntry.track.title)”（\(kind)）：\(details)")
+    }
+
+    private func autoMixRampTick() {
+        guard var active = mix.active else { return }
+        guard !active.paused else { return }
+        let plan = active.plan
+        let elapsed = active.elapsedBefore + Date().timeIntervalSince(active.resumedAt)
+        let x = elapsed / plan.duration
+        let recovery: Double = plan.incomingTrimDB < -0.1 ? 3 : 0
+        if x < 1 {
+            active.tail.apply(gain: Crossfade.outgoingGain(x, trimDB: plan.outgoingTrimDB),
+                              rate: Crossfade.rate(elapsed: elapsed, ramp: plan.rateRamp, target: plan.outgoingRate),
+                              cutoff: plan.filterSweep ? Crossfade.sweepCutoff(x) : nil)
+            player.volume = Float(Crossfade.incomingGain(x, trimDB: plan.incomingTrimDB))
+        } else if elapsed < plan.duration + recovery {
+            if !active.tailStopped {
+                active.tail.stop()
+                active.tailStopped = true
+                isAutoMixing = false
+                mix.active = active
+            }
+            player.volume = Float(Crossfade.recoveryGain((elapsed - plan.duration) / max(recovery, 0.01), fromDB: plan.incomingTrimDB))
+        } else {
+            endAutoMix()
+        }
+    }
+
+    private func endAutoMix() {
+        guard let active = mix.active else { return }
+        active.timer?.invalidate()
+        if !active.tailStopped { active.tail.stop() }
+        mix.active = nil
+        player.volume = 1
+        isAutoMixing = false
+    }
+
+    private func pauseTransition() {
+        guard var active = mix.active, !active.paused else { return }
+        active.elapsedBefore += Date().timeIntervalSince(active.resumedAt)
+        active.paused = true
+        if !active.tailStopped { active.tail.pause() }
+        mix.active = active
+    }
+
+    private func resumeTransition() {
+        guard var active = mix.active, active.paused else { return }
+        active.paused = false
+        active.resumedAt = Date()
+        if !active.tailStopped { active.tail.resume() }
+        mix.active = active
+    }
+
+    /// Drops the armed (not yet started) transition of the current song.
+    private func cancelAutoMixArm() {
+        mix.triggerToken = nil
+        mix.preparedTail?.stop()
+        mix.preparedTail = nil
+        if let item = mix.preSeekedItem, item === preloadedItem {
+            item.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+        }
+        mix.preSeekedItem = nil
+        mix.armed = false
+        mix.plan = nil
+        mix.plannedItem = nil
+        mix.planQuality = -1
+    }
+
+    /// Stops any transition at once (skip, seek, new queue, stop).
+    func abortAutoMix(reason: String?) {
+        let wasActive = mix.active != nil
+        endAutoMix()
+        cancelAutoMixArm()
+        mix.skippedItem = nil
+        if wasActive, let reason {
+            AppLog.shared.add(.info, LogCategory.playback, "AutoMix 过渡中断：\(reason)")
+        }
+    }
+
+    // MARK: - Listening sessions (听歌报告)
+
+    private func beginListening(_ track: Track) {
+        var session = ListeningSession(track: track)
+        session.length = track.duration
+        listenSession = session
+    }
+
+    private func tickListening() {
+        guard var s = listenSession else { return }
+        let now = Date()
+        if isPlaying, player.rate > 0, let last = s.lastTick {
+            s.played += min(max(0, now.timeIntervalSince(last)), 1)
+        }
+        s.lastTick = isPlaying ? now : nil
+        s.maxPosition = max(s.maxPosition, currentTime)
+        if duration > 0 { s.length = duration }
+        if s.played - s.lastCheckpoint >= 30 {
+            s.lastCheckpoint = s.played
+            ListeningStatsStore.shared.record(s.event(completed: false))
+        }
+        listenSession = s
+    }
+
+    private func finishListening(completed: Bool) {
+        guard let s = listenSession else { return }
+        listenSession = nil
+        guard s.played >= 5 else { return }
+        ListeningStatsStore.shared.record(s.event(completed: completed))
+    }
+
+    /// Saves the play in progress (app going to the background).
+    func checkpointListening() {
+        guard let s = listenSession, s.played >= 5 else { return }
+        ListeningStatsStore.shared.record(s.event(completed: false))
     }
 }

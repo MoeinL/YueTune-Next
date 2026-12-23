@@ -227,18 +227,18 @@ struct RemoteCoverImage: View {
 
 @MainActor
 extension PlayerService {
-    func playRemote(_ songs: [RemoteSong], startAt index: Int = 0, shuffled: Bool? = nil) {
+    func playRemote(_ songs: [RemoteSong], startAt index: Int = 0, shuffled: Bool? = nil, context: QueueContext = .other) {
         guard !songs.isEmpty else { return }
         let tracks = songs.map { $0.toTrack() }
         tracks.forEach(RemoteArtwork.register)
-        play(tracks, startAt: min(max(index, 0), tracks.count - 1), shuffled: shuffled)
+        play(tracks, startAt: min(max(index, 0), tracks.count - 1), shuffled: shuffled, context: context)
     }
 
-    func shufflePlayRemote(_ songs: [RemoteSong]) {
+    func shufflePlayRemote(_ songs: [RemoteSong], context: QueueContext = .other) {
         guard !songs.isEmpty else { return }
         let tracks = songs.map { $0.toTrack() }
         tracks.forEach(RemoteArtwork.register)
-        shufflePlay(tracks)
+        shufflePlay(tracks, context: context)
     }
 
     func appendRemote(_ songs: [RemoteSong]) {

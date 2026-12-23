@@ -15,6 +15,7 @@ enum SyncCategory: String, CaseIterable, Codable, Sendable {
     case playlists
     case likes
     case history
+    case listening
     case settings
     case plugins
     case lyricSources
@@ -25,6 +26,7 @@ enum SyncCategory: String, CaseIterable, Codable, Sendable {
         case .playlists: return "歌单"
         case .likes: return "我喜欢的音乐"
         case .history: return "播放记录"
+        case .listening: return "听歌统计"
         case .settings: return "设置"
         case .plugins: return "插件列表与插件设置"
         case .lyricSources: return "歌词源选择"
@@ -37,6 +39,7 @@ enum SyncCategory: String, CaseIterable, Codable, Sendable {
         case .playlists: return "music.note.list"
         case .likes: return "heart"
         case .history: return "clock"
+        case .listening: return "chart.bar"
         case .settings: return "gearshape"
         case .plugins: return "puzzlepiece.extension"
         case .lyricSources: return "quote.bubble"
@@ -54,7 +57,7 @@ enum SyncCategory: String, CaseIterable, Codable, Sendable {
     var tracksDeletions: Bool {
         switch self {
         case .playlists, .likes, .plugins, .lyricSources: return true
-        case .history, .settings, .accounts: return false
+        case .history, .listening, .settings, .accounts: return false
         }
     }
 }
@@ -264,6 +267,7 @@ struct SyncBundle: Codable, Sendable, Equatable {
             guard a != nil || b != nil else { continue }
             var doc = SyncMerge.merge(a ?? SyncDocument(), b ?? SyncDocument())
             if category == .history { doc = SyncHistory.normalize(doc) }
+            if category == .listening { doc = SyncListening.normalize(doc) }
             out[category] = doc
         }
         return SyncBundle(device: device, createdAt: max(createdAt, other.createdAt), categories: out)
