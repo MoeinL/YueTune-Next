@@ -463,7 +463,7 @@ struct LyricWordCell: View {
                         .foregroundStyle(.white)
                         .mask(fillMask(progress))
                 }
-                .offset(y: -size * 0.05 * eased)
+                .offset(y: -size * 0.05 * CGFloat(eased))
                 .shadow(color: .white.opacity(progress > 0 && progress < 1 && isLong ? 0.45 : 0), radius: size * 0.2)
         } else {
             content
