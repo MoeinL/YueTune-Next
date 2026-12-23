@@ -38,7 +38,15 @@ jobs:
           xcrun --show-sdk-version --sdk macosx
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          # Prebuilt universal release (Homebrew builds from source on Intel runners: ~8 min).
+          if curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+             && unzip -q /tmp/xcodegen.zip -d "$RUNNER_TEMP/xcodegen" \
+             && "$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen" --version; then
+            echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          else
+            brew install xcodegen
+          fi
 
       - name: Prepare build directory
         run: mkdir -p build

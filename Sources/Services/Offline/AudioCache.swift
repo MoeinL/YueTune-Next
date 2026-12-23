@@ -133,8 +133,9 @@ final class AudioCache: @unchecked Sendable {
             let oldest = fillOrder.removeFirst()
             if let task = fills.removeValue(forKey: oldest) { cancelled.append(task) }
         }
-        let task = Task.detached(priority: .utility) { [weak self] in
-            await self?.runFill(key: key, remoteURL: remoteURL, format: format, quality: quality)
+        let task = Task<Void, Never>.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.runFill(key: key, remoteURL: remoteURL, format: format, quality: quality)
         }
         fills[key] = task
         fillOrder.append(key)
