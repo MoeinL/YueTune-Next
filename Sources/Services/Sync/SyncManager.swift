@@ -104,7 +104,7 @@ final class SyncManager {
             state = decoded
         }
         lastSync = state.lastSync
-        pendingPlugins = Self.pendingPlugins(from: state.unapplied[SyncCategory.plugins.rawValue] ?? [:])
+        pendingPlugins = Self.pendingList(from: state.unapplied[SyncCategory.plugins.rawValue] ?? [:])
     }
 
     // MARK: Setup
@@ -572,7 +572,7 @@ final class SyncManager {
         }
         if changed > 0 { parts.append("插件设置更新 \(changed)") }
         state.unapplied[SyncCategory.plugins.rawValue] = unapplied
-        let pending = Self.pendingPlugins(from: unapplied)
+        let pending = Self.pendingList(from: unapplied)
         if Set(pending.map(\.id)).subtracting(pendingPlugins.map(\.id)).count > 0 {
             parts.append("其他设备有 \(pending.count) 个插件未安装")
         }
@@ -655,8 +655,9 @@ final class SyncManager {
     }
 
     private static func track(fromRemoteJSON json: JSONValue) -> Track? {
-        guard let source = json["s"]?.stringValue, let song = json["song"], song["id"] != nil else { return nil }
-        return Track.remote(RemoteSong(sourceID: source, json: song))
+        guard let source = json["s"]?.stringValue, let song = json["song"], song["id"] != nil,
+              let remote = RemoteSong(sourceID: source, json: song) else { return nil }
+        return Track.remote(remote)
     }
 
     private static func historyValue(_ track: Track) -> JSONValue {
@@ -673,7 +674,7 @@ final class SyncManager {
         }
     }
 
-    private static func pendingPlugins(from unapplied: [String: JSONValue]) -> [SyncedPluginInfo] {
+    private static func pendingList(from unapplied: [String: JSONValue]) -> [SyncedPluginInfo] {
         unapplied.compactMap { key, value -> SyncedPluginInfo? in
             guard key.hasPrefix("plugin:") else { return nil }
             let id = String(key.dropFirst("plugin:".count))
