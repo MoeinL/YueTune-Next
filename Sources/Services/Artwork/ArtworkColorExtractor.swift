@@ -66,8 +66,11 @@ enum ArtworkColorExtractor {
         // Deterministic initialisation: pick evenly spaced pixels after
         // sorting by luminance so the seeds span dark-to-bright.
         let sorted = pixels.sorted { $0.luminance < $1.luminance }
-        var centroids = (0..<count).map { i in
-            sorted[min(sorted.count - 1, (i * 2 + 1) * sorted.count / (count * 2))]
+        var centroids: [RGBColor] = []
+        let total: Int = sorted.count
+        for i in 0..<count {
+            let index: Int = (i * 2 + 1) * total / (count * 2)
+            centroids.append(sorted[min(total - 1, index)])
         }
         var assignments = [Int](repeating: 0, count: pixels.count)
 
