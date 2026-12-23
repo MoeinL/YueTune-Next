@@ -161,7 +161,7 @@ final class LyricsSourceStore {
         for source in manager.platformSources where source.mode != .disabled
             && (source.descriptor?.has("lyrics@1", "getLyrics") ?? false) {
             guard let client = manager.client(for: source.id) else { continue }
-            let exact = source.id == target.sourceID && !target.songID.isEmpty
+            let exact = source.id == target.sourceID
             if !exact && !source.canSearch { continue }
             jobs.append(Job(client: client, sourceID: source.id, name: source.shortName.isEmpty ? source.name : source.shortName, exact: exact))
         }
@@ -221,13 +221,14 @@ final class LyricsSourceStore {
 
     /// A search target for a local file.
     static func pseudoSong(for track: Track) -> RemoteSong {
-        var json: [String: JSONValue] = ["id": .string(""), "title": .string(track.title)]
+        var json: [String: JSONValue] = ["id": .string("local-" + track.id.uuidString), "title": .string(track.title)]
         if track.artist != Track.unknownArtist {
             let names = track.artist.split(whereSeparator: { "/、,&;".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }
             json["artists"] = .array(names.filter { !$0.isEmpty }.map { .object(["name": .string($0)]) })
         }
         if track.duration > 0 { json["durationMs"] = .number(track.duration * 1000) }
-        return RemoteSong(sourceID: "local", json: .object(json))
+        // The id is never empty, so the failable init always succeeds.
+        return RemoteSong(sourceID: "local", json: .object(json))!
     }
 
     // MARK: Ranking
