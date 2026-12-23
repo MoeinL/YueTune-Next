@@ -51,7 +51,14 @@ YueTune 不内置任何音乐平台。网易云音乐、QQ 音乐、汽水音乐
 
 - 平台不提供音源（如 Spotify）或当前歌曲无版权 / 需会员时，自动在其他平台和纯音源插件（`foreignSongs`）中按歌名、歌手、时长匹配同一首歌换源。
 - 加密音频：QQ 音乐 `mflac` / `mmp4`（`qmc`，ekey 派生 + Map / RC4 解密）、汽水音乐（`qishui`，play_auth → AES-128 密钥，CENC AES-CTR 逐样本解密）在本机下载后解密播放，最近几首保留在缓存中用于重播。`wholeFile` 平台同样先下载完整文件。Ogg（`mgg`）格式系统播放器不支持，会提示换音质。
-- 歌词：插件的 `lrc`、逐字 `yrc` / `qrc`（含加密 QRC）/ `krc`（含加密 KRC）/ `lrcx` 转换为逐行歌词，翻译按时间戳显示在原文下方；当前平台没有歌词时向其他平台匹配。
+- 歌词：见下方「歌词」。
+
+### 歌词
+
+- **逐字歌词**：像 Apple Music / AMLL 一样逐字平滑填充高亮，正在唱的字轻微上浮，长音带柔光；非当前行按距离模糊、缩小；点按任意行跳转，手动滚动 3 秒后恢复自动滚动。
+- **格式**：AMLL / Apple TTML（逐字、和声 `x-bg`、对唱声部、行内 `x-translation` / `x-roman`、iTunes 头部翻译、TTML2 ruby）、增强 LRC（`<mm:ss.xx>` 字级标签）、网易云 `yrc`、QQ `qrc`（含 XML 包装与加密）、酷狗 `krc`（含 `[language:]` 翻译 / 罗马音）、汽水逐字歌词（krc 式相对偏移）、酷我 / 波点 `lrcx`，以及普通 LRC。导入歌词也支持 `.ttml`。
+- **翻译 / 罗马音 / 假名**：每行下方显示翻译和罗马音（数据没有时，罗马音 / 拼音由系统转写生成）；日语歌词的汉字上方显示假名注音（数据自带优先，否则用 `CFStringTokenizer` 生成）。歌词右上角菜单里可分别开关。
+- **多源歌词选择**：每首歌向所有启用（含「只用于匹配」）且支持 `lyrics@1` 的插件查询——本平台直接取，其他平台按标题 / 歌手 / 时长匹配后取；网易云 / QQ / Apple Music 的匹配结果还会查 AMLL TTML DB。按「逐字 > 逐行」「有翻译」「时间轴与时长吻合」「匹配度」打分自动选最好的一条；播放页「歌词源」可手动切换，选择按歌曲记住（「自动选择最佳」恢复自动）。本地歌曲同样会参与在线匹配，手动导入的歌词始终优先。
 
 ### 主页与在线浏览
 
@@ -121,6 +128,8 @@ xcodebuild test -project YueTune.xcodeproj -scheme YueTune-macOS -destination 'p
 
 或在 Xcode 中选择 `YueTune-macOS` Scheme 后按 ⌘U。
 
+歌词解析器和插件核心不依赖 Apple 框架，也能用 Linux 版 Swift 工具链跑：`SWIFT=/path/to/swift/usr/bin Tools/linux-tests/run.sh`（假名生成依赖 CoreFoundation，只在 Apple 平台上生效）。
+
 ## 自动构建与侧载安装（AltStore / SideStore）
 
 `.github/workflows/build-ipa.yml` 会在推送到 `main` 或手动触发（*Actions → Build IPA → Run workflow*）时：
@@ -159,7 +168,7 @@ Sources/
   Services/
     Library/                     LibraryStore（资料库 + 持久化）、MetadataLoader（AVAsset 元数据）
     Playback/                    PlayerService（AVQueuePlayer 引擎）、NowPlayingService、AudioSessionManager
-    Lyrics/                      LRCParser、LyricsService（查找 / 解码歌词）
+    Lyrics/                      LRC / TTML / 逐字格式解析、多源歌词选择、假名与罗马音
     Artwork/                     ArtworkCache（缩略图缓存）、ArtworkColorExtractor（k-means 主色提取）
     Sources/                     MusicSource 协议（早期占位）
   Plugins/
@@ -201,7 +210,8 @@ Tools/plugin-harness/            用 Node 检查插件兼容性的小工具
 - [ ] **听歌报告**：记录播放历史，生成每周 / 年度统计（最常听的歌曲、艺人、时段）。
 - [ ] **iCloud 同步**：通过 CloudKit 同步资料库、歌单和播放记录。
 - [ ] 恢复播放状态、睡眠定时器、均衡器、播放速度。
-- [ ] 逐字（卡拉 OK）歌词高亮、歌词翻译开关与偏移微调。
+- [x] 逐字歌词高亮、翻译 / 罗马音 / 假名开关、多源歌词选择。
+- [ ] 歌词偏移微调。
 - [ ] 小组件、Live Activity、CarPlay、Apple Watch。
 
 ## 许可

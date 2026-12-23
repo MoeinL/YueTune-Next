@@ -364,6 +364,7 @@ final class PlayerService {
     /// Re-reads lyrics for the current track (e.g. after the user attached an .lrc).
     func reloadLyrics() {
         guard let track = currentTrack else { return }
+        LyricsSourceStore.shared.forget(track.id)
         loadLyrics(for: track)
     }
 
@@ -650,18 +651,21 @@ final class PlayerService {
         lyrics = .empty
         currentLyricIndex = nil
         let audioURL = currentItem.flatMap { itemURLs[ObjectIdentifier($0)] }
-        let remote = track.isRemote ? remoteResolver : nil
-        lyricsTask = Task { [weak self] in
-            let loaded: Lyrics
-            if track.isRemote {
-                loaded = await remote?.lyrics(for: track) ?? .empty
-            } else {
-                loaded = await LyricsService.lyrics(for: track, audioURL: audioURL)
-            }
-            guard !Task.isCancelled, let self, self.currentTrack?.id == track.id else { return }
+        // Every enabled lyric source is queried and ranked; the best one (or
+        // the user's 「歌词源」 choice for this song) is applied as it arrives.
+        LyricsSourceStore.shared.load(for: track, audioURL: audioURL) { [weak self] loaded in
+            guard let self, self.currentTrack?.id == track.id else { return }
             self.lyrics = loaded
             self.updateLyricIndex()
         }
+    }
+
+    /// Precise playback position for word-by-word lyrics (read straight from
+    /// the player between the periodic time updates).
+    func playbackTime() -> TimeInterval {
+        guard currentItem != nil, !isSeeking else { return currentTime }
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? seconds : currentTime
     }
 
     private func updateLyricIndex() {

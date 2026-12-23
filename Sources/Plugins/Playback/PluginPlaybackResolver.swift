@@ -225,24 +225,9 @@ final class PluginPlaybackResolver: RemotePlaybackResolving {
         return .empty
     }
 
-    /// Plugin `Lyrics` → the player's line lyrics (translation merged by timestamp).
+    /// Plugin `Lyrics` → the player's lyrics (word timing, translation, romanization).
     nonisolated static func parseLyrics(_ value: JSONValue) -> Lyrics {
-        if value["instrumental"]?.boolValue == true {
-            return Lyrics(lines: [LyricLine(id: 0, time: 0, text: "纯音乐，请欣赏")], metadata: [:], offset: 0, isSynced: false)
-        }
-        var base = value["lrc"]?.nonEmptyString
-        if base == nil, let main = value["main"], let text = main["text"]?.nonEmptyString {
-            let format = main["format"]?.stringValue ?? "lrc"
-            var plain = text
-            if main["encrypted"]?.boolValue == true {
-                if format == "qrc" { plain = (try? LyricDecryption.decryptQRC(hex: text)) ?? "" }
-                else if format == "krc" { plain = (try? LyricDecryption.decryptKRC(base64: text)) ?? "" }
-            }
-            base = LyricDecryption.lrc(fromWordTimed: plain, format: format) ?? plain
-        }
-        guard var text = base, !text.isEmpty else { return .empty }
-        if let translation = value["translation"]?.nonEmptyString { text += "\n" + translation }
-        return LRCParser.parse(text)
+        LyricsDecoder.decode(plugin: value)
     }
 }
 

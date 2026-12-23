@@ -131,13 +131,19 @@ targets:
   YueTuneTests:
     type: bundle.unit-test
     platform: macOS
-    # The LRC parser and the plugin core (zip, deflate, manifest, decryptors,
+    # The lyric parsers and the plugin core (zip, deflate, manifest, decryptors,
     # RSA) have no app dependencies, so they are compiled straight into the
     # test bundle (no host app, no signing team needed).
     sources:
       - path: Tests/YueTuneTests
       - path: Sources/Models/Lyrics.swift
       - path: Sources/Services/Lyrics/LRCParser.swift
+      - path: Sources/Services/Lyrics/WordLyricsParser.swift
+      - path: Sources/Services/Lyrics/TTMLParser.swift
+      - path: Sources/Services/Lyrics/XMLLite.swift
+      - path: Sources/Services/Lyrics/LyricsDecoder.swift
+      - path: Sources/Services/Lyrics/LyricsScoring.swift
+      - path: Sources/Services/Lyrics/LyricsAnnotator.swift
       - path: Sources/Plugins/Core
     settings:
       base:

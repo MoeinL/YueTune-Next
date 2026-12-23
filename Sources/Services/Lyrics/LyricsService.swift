@@ -14,13 +14,13 @@ enum LyricsService {
         // Nonisolated async function: file I/O and parsing run off the main actor.
         let trackID = track.id
         if let text = readText(at: AppPaths.sidecarLyricsURL(for: trackID)) {
-            return LRCParser.parse(text)
+            return LyricsDecoder.decode(text: text)
         }
         if let audioURL, let text = readSibling(of: audioURL) {
-            return LRCParser.parse(text)
+            return LyricsDecoder.decode(text: text)
         }
         if let text = readText(at: AppPaths.embeddedLyricsURL(for: trackID)) {
-            return LRCParser.parse(text)
+            return LyricsDecoder.decode(text: text)
         }
         return Lyrics.empty
     }

@@ -32,7 +32,7 @@ final class LibraryStore: TrackURLResolving {
     @ObservationIgnored private let fileURL: URL
 
     nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff", "caf", "alac", "mp4"]
-    nonisolated static let lyricsExtensions: Set<String> = ["lrc"]
+    nonisolated static let lyricsExtensions: Set<String> = ["lrc", "ttml"]
 
     /// Content types offered by the file importer.
     static var importableTypes: [UTType] {

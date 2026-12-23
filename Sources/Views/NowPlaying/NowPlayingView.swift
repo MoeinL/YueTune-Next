@@ -57,7 +57,7 @@ struct NowPlayingView: View {
         }
         .fileImporter(
             isPresented: $showLyricsImporter,
-            allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .plainText, .plainText],
+            allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .plainText, UTType(filenameExtension: "ttml") ?? .xml, .xml, .plainText],
             allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first,
@@ -98,6 +98,7 @@ struct NowPlayingView: View {
             Menu {
                 Button("播放队列", systemImage: "list.bullet") { showQueue = true }
                 Button("导入歌词…", systemImage: "text.quote") { showLyricsImporter = true }
+                Menu("歌词源", systemImage: "music.note.list") { LyricsSourceMenuItems() }
                 if let track = player.currentTrack {
                     Button("收藏到歌单…", systemImage: "text.badge.plus") { ui.collectTracks = [track] }
                     Button("查看评论", systemImage: "text.bubble") { ui.commentsTrack = track }
@@ -138,7 +139,7 @@ struct NowPlayingView: View {
         return VStack(spacing: 20) {
             ZStack {
                 if showLyrics {
-                    LyricsView(fontSize: 24, onImportLyrics: { showLyricsImporter = true })
+                    LyricsView(fontSize: size.width >= 700 ? 32 : 24, onImportLyrics: { showLyricsImporter = true })
                         .transition(.opacity)
                 } else {
                     VStack {
@@ -178,8 +179,9 @@ struct NowPlayingView: View {
             }
             .frame(width: leftWidth)
 
-            LyricsView(fontSize: size.width > 1000 ? 30 : 24, onImportLyrics: { showLyricsImporter = true })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            LyricsView(fontSize: size.width > 1000 ? 32 : 26, onImportLyrics: { showLyricsImporter = true })
+                .frame(maxWidth: 820, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
         }
     }
 

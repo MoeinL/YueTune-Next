@@ -10,14 +10,15 @@ import Foundation
 ///   `[offset:+/-ms]` tag. A positive offset makes lyrics appear sooner.
 /// - Lines that share a timestamp: the first non-empty one is the original,
 ///   the following ones are joined into `translation`.
-/// - Enhanced (A2) word tags `<mm:ss.xx>` are stripped from the text.
+/// - Enhanced (A2) word tags `<mm:ss.xx>` become word timing (`LyricLine.words`)
+///   and are stripped from the text.
 /// - Files without any time tag become unsynced lyrics (one line per row).
 enum LRCParser {
 
     static func parse(_ source: String) -> Lyrics {
         var metadata: [String: String] = [:]
         var offsetMilliseconds: Double = 0
-        var timed: [(time: TimeInterval, order: Int, text: String)] = []
+        var timed: [(time: TimeInterval, order: Int, text: String, words: [RawWord])] = []
         var plainLines: [String] = []
         var order = 0
 
@@ -52,11 +53,13 @@ enum LRCParser {
                 rest = rest[rest.index(after: close)...]
             }
 
-            let body = stripWordTags(String(rest)).trimmingCharacters(in: .whitespaces)
+            let rawBody = String(rest)
+            let body = stripWordTags(rawBody).trimmingCharacters(in: .whitespaces)
 
             if !times.isEmpty {
                 for t in times {
-                    timed.append((t, order, body))
+                    let words = rawBody.contains("<") ? wordTags(rawBody, lineStart: t) : []
+                    timed.append((t, order, body, words))
                     order += 1
                 }
             } else if !sawTag {
@@ -80,22 +83,89 @@ enum LRCParser {
         var index = 0
         while index < timed.count {
             let groupTime = timed[index].time
-            var texts: [String] = []
+            var group: [(text: String, words: [RawWord])] = []
             while index < timed.count, abs(timed[index].time - groupTime) < 0.0005 {
-                texts.append(timed[index].text)
+                group.append((timed[index].text, timed[index].words))
                 index += 1
             }
-            let nonEmpty = texts.filter { !$0.isEmpty }
-            let original = nonEmpty.first ?? ""
-            let translation = nonEmpty.count > 1 ? nonEmpty.dropFirst().joined(separator: "\n") : nil
+            let nonEmpty = group.filter { !$0.text.isEmpty }
+            let original = nonEmpty.first?.text ?? ""
+            let translation = nonEmpty.count > 1 ? nonEmpty.dropFirst().map(\.text).joined(separator: "\n") : nil
             let time = max(0, groupTime - offset)
-            lines.append(LyricLine(id: lines.count, time: time, text: original, translation: translation))
+            let nextTime = index < timed.count ? timed[index].time : nil
+            var words: [LyricWord] = []
+            if let raw = nonEmpty.first?.words, !raw.isEmpty {
+                for (i, w) in raw.enumerated() {
+                    let end = w.end ?? (i + 1 < raw.count ? raw[i + 1].start : (nextTime.map { min($0, w.start + 10) } ?? w.start + 1))
+                    words.append(LyricWord(text: w.text, start: max(0, w.start - offset), end: max(0, end - offset)))
+                }
+            }
+            lines.append(LyricLine(id: lines.count, time: time, text: original, translation: translation,
+                                   endTime: words.last?.end, words: words))
         }
 
         return Lyrics(lines: lines, metadata: metadata, offset: offset, isSynced: true)
     }
 
     // MARK: - Helpers
+
+    struct RawWord: Equatable {
+        var text: String
+        var start: TimeInterval
+        var end: TimeInterval?
+    }
+
+    /// Splits a line body with enhanced-LRC tags (`<00:01.20>word <00:01.80>…`)
+    /// into timed words. Text before the first tag starts at the line time;
+    /// a trailing tag gives the end of the last word.
+    static func wordTags(_ body: String, lineStart: TimeInterval) -> [RawWord] {
+        var words: [RawWord] = []
+        var currentStart: TimeInterval? = lineStart
+        var currentText = ""
+        var sawTag = false
+        var i = body.startIndex
+        func flush(until time: TimeInterval?) {
+            if let start = currentStart, !currentText.isEmpty {
+                words.append(RawWord(text: currentText, start: start, end: time))
+            }
+            currentText = ""
+        }
+        while i < body.endIndex {
+            if body[i] == "<", let close = body[i...].firstIndex(of: ">"),
+               let t = parseTimestamp(body[body.index(after: i)..<close]) {
+                flush(until: t)
+                currentStart = t
+                sawTag = true
+                i = body.index(after: close)
+                continue
+            }
+            currentText.append(body[i])
+            i = body.index(after: i)
+        }
+        flush(until: nil)
+        guard sawTag else { return [] }
+        // Leading whitespace belongs to the previous word.
+        var cleaned: [RawWord] = []
+        for var w in words {
+            if w.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !cleaned.isEmpty { cleaned[cleaned.count - 1].text += w.text }
+                continue
+            }
+            let leading = w.text.prefix { $0 == " " }
+            if !leading.isEmpty, !cleaned.isEmpty {
+                cleaned[cleaned.count - 1].text += leading
+                w.text.removeFirst(leading.count)
+            }
+            cleaned.append(w)
+        }
+        if let first = cleaned.first, first.text.hasPrefix(" ") { cleaned[0].text = String(first.text.drop { $0 == " " }) }
+        if let last = cleaned.last { cleaned[cleaned.count - 1].text = String(last.text.reversed().drop { $0 == " " }.reversed()) }
+        // Collapse runs of spaces inside words the same way `stripWordTags` does.
+        for k in cleaned.indices {
+            while cleaned[k].text.contains("  ") { cleaned[k].text = cleaned[k].text.replacingOccurrences(of: "  ", with: " ") }
+        }
+        return cleaned
+    }
 
     /// Parses `mm:ss`, `mm:ss.xx`, `mm:ss:xx` or `hh:mm:ss.xx` into seconds.
     static func parseTimestamp<S: StringProtocol>(_ raw: S) -> TimeInterval? {
