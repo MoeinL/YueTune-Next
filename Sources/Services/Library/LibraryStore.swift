@@ -320,6 +320,40 @@ final class LibraryStore: TrackURLResolving {
         save()
     }
 
+    // MARK: - Sync
+
+    /// Device-independent key of a song (see `SyncKeys`).
+    nonisolated static func syncKey(for track: Track) -> String {
+        if let song = track.remoteSong { return SyncKeys.remote(song.id) }
+        return SyncKeys.local(title: track.title, artist: track.artist, album: track.album)
+    }
+
+    /// Local files by sync key (online songs are not included).
+    func localTracksBySyncKey() -> [String: Track] {
+        Dictionary(tracks.map { (Self.syncKey(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Replaces the playlists (all but 我喜欢的音乐) and/or the liked songs
+    /// with synced ones. `nil` keeps the current value.
+    func applySynced(playlists synced: [Playlist]?, favorites: [UUID]?, remoteTracks newRemote: [Track]) {
+        for track in newRemote where remoteTracks[track.id] == nil {
+            remoteTracks[track.id] = track
+            RemoteArtwork.register(track)
+        }
+        var favoritesList = favoritesPlaylist
+        if let favorites {
+            if favoritesList == nil, !favorites.isEmpty {
+                favoritesList = Playlist(name: "我喜欢的音乐", trackIDs: [], isFavorites: true)
+            }
+            favoritesList?.trackIDs = favorites
+        }
+        var list = synced ?? playlists.filter { $0.isFavorites != true }
+        list.removeAll { $0.isFavorites == true }
+        if let favoritesList { list.insert(favoritesList, at: 0) }
+        playlists = list
+        save()
+    }
+
     // MARK: - Persistence
 
     private struct LibraryFile: Codable {

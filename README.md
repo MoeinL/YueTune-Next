@@ -1,6 +1,6 @@
 # YueTune
 
-一款原生 SwiftUI 音乐播放器，iPhone、iPad 与 Mac 共用一套代码。本地音乐开箱即用，在线平台由兼容 Coda / YueTune `.codaplugin` 格式的第三方插件提供。
+一款原生 SwiftUI 音乐播放器，iPhone、iPad 与 Mac 共用一套代码。本地音乐开箱即用，在线平台由兼容 `.codaplugin` 格式的第三方插件提供。
 
 > 本仓库是从零开始的全新实现（clean rewrite），只参考了旧版 YueTune 的功能清单，没有复用旧代码。
 
@@ -195,6 +195,16 @@ Tools/plugin-harness/            用 Node 检查插件兼容性的小工具
 - `PlayerService` 自己维护逻辑队列（含随机前的原始顺序），`AVQueuePlayer` 中只放「当前 + 下一首」，这样随机、重复、拖动排序不会和 AVFoundation 自身的队列冲突，同时保留无缝切歌。
 - 在线歌曲是带 `remote` 引用的 `Track`，播放时 `PlayerService` 通过 `PluginPlaybackResolver` 向插件取流（含换源与解密），并提前解析下一首以便无缝切歌。
 
+## 同步（设置 → iCloud 同步）
+
+同步内容（可分别开关）：歌单（含收藏进本地歌单的在线歌曲）、我喜欢的音乐、播放记录（最近 300 首）、设置（音质、下载音质、歌词显示开关等）、插件列表与插件设置（插件源、启用状态、每个平台的用途）、每首歌的歌词源选择，以及默认关闭的登录数据。
+
+- **合并规则**：每条记录（一个歌单、一首喜欢的歌、一个设置项……）带修改时间，两边合并时以较新的为准；删除会以“墓碑”记录同步出去（90 天后清理）。喜欢的歌曲、播放记录按条目合并，不会整份覆盖。本地音乐文件不会上传，其他设备会按歌名 + 歌手 + 专辑匹配自己资料库里的同一首歌；暂时匹配不到的会保留在歌单数据里，导入后自动出现。
+- **iCloud（CloudKit 私有数据库，容器 `iCloud.com.moeinl.yuetune`）**：只有用**付费**开发者账号签名、并带上 iCloud 权限的安装包才能使用。CI 发布的 IPA 未签名；用 AltStore / SideStore 侧载时会以你自己的 Apple ID 重新签名，免费账号不支持 iCloud，权限会被去掉。应用启动后读取自身签名里的权限来判断，没有权限时不会触碰 CloudKit（避免崩溃），并在页面上说明原因。如需自行启用：在 Xcode 中给 YueTune-iOS 设置 `CODE_SIGN_ENTITLEMENTS = Config/iOS/YueTune-iCloud.entitlements` 并打开 iCloud → CloudKit 能力；生产环境需在 CloudKit Dashboard 部署 `YueTuneSyncDocument` 记录类型（字段 `payload` Asset、`modifiedAt` Date、`device` String、`format` Int64）。
+- **WebDAV**（坚果云、Nextcloud、群晖等，无需任何权限）：填写地址、用户名、密码（密码保存在钥匙串），数据保存在 `YueTune/yuetune-sync.json`，用 ETag 防止多台设备同时写入。
+- **同步包**：导出 `.yuetunebackup`（JSON）文件，通过「文件」、AirDrop 等传到其他设备后导入，与现有数据合并。
+- 可选「打开 App 时自动同步」，也可随时点「立即同步」。
+
 ## 已知限制
 
 - iOS 上只授权了你选择的文件本身。若想自动读取音频旁边的 `.lrc`，请在导入时一并选中歌词文件，或直接导入整个文件夹。
@@ -208,7 +218,7 @@ Tools/plugin-harness/            用 Node 检查插件兼容性的小工具
 - [x] **在线浏览界面**：主页、排行榜、歌单广场、歌单 / 专辑 / 歌手详情、评论、我的音乐、跨平台收藏。
 - [ ] **AutoMix**：根据节拍 / 响度做歌曲间的平滑过渡与交叉淡化。
 - [ ] **听歌报告**：记录播放历史，生成每周 / 年度统计（最常听的歌曲、艺人、时段）。
-- [ ] **iCloud 同步**：通过 CloudKit 同步资料库、歌单和播放记录。
+- [x] **同步**：iCloud（CloudKit）/ WebDAV / 同步包，同步歌单、喜欢、播放记录、设置、插件、歌词源选择。
 - [ ] 恢复播放状态、睡眠定时器、均衡器、播放速度。
 - [x] 逐字歌词高亮、翻译 / 罗马音 / 假名开关、多源歌词选择。
 - [ ] 歌词偏移微调。

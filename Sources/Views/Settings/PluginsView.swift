@@ -203,7 +203,7 @@ struct PluginInstallConfirmView: View {
                 }
                 if !manifest.legacy.isEmpty {
                     Section {
-                        Text("插件声明要承接旧版 \(manifest.legacy.keys.sorted().joined(separator: "、")) 的登录。YueTune 没有旧版 Coda 的钥匙串数据，插件将以空会话启动。")
+                        Text("插件声明要承接旧版 \(manifest.legacy.keys.sorted().joined(separator: "、")) 的登录。YueTune 读取不到旧版应用的钥匙串数据，插件将以空会话启动。")
                             .font(.footnote)
                     }
                 }

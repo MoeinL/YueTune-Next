@@ -155,7 +155,7 @@ enum PluginInstaller {
         let (signature, key) = verifySignature(in: directory, digest: digest)
         var hostWarning: String?
         if !PluginManifest.hostRange(manifest.host, admits: CodaCompat.hostVersion) {
-            hostWarning = "插件要求的宿主版本为 \(manifest.host ?? "")，YueTune 兼容 Coda \(CodaCompat.hostVersion)，可能无法正常工作"
+            hostWarning = "插件要求的宿主版本为 \(manifest.host ?? "")，YueTune 的插件接口版本为 \(CodaCompat.hostVersion)，可能无法正常工作"
         }
         return StagedPlugin(manifest: manifest, directory: directory, contentDigest: digest, packageSHA256: packageSHA256,
                             signature: signature, signerKey: key, origin: origin, hostWarning: hostWarning, checksumWarning: nil)

@@ -16,6 +16,7 @@ FILES=(Sources/Models/Lyrics.swift Sources/Services/Lyrics/LRCParser.swift Sourc
        Sources/Services/Lyrics/TTMLParser.swift Sources/Services/Lyrics/XMLLite.swift Sources/Services/Lyrics/LyricsDecoder.swift
        Sources/Services/Lyrics/LyricsScoring.swift Sources/Services/Lyrics/LyricsAnnotator.swift
        Sources/Services/Lyrics/LRCLIB.swift Sources/Services/Offline/CacheIndex.swift
+       Sources/Services/Sync/SyncCore.swift Sources/Services/Sync/EntitlementsReader.swift
        Sources/Plugins/Core/*.swift Tests/YueTuneTests/*.swift)
 
 # XCTMain with every `func test…` of every XCTestCase subclass.

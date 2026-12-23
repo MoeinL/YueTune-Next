@@ -33,6 +33,7 @@ struct YueTuneApp: App {
         _player = State(initialValue: player)
         // Online songs resolve through plugins; saved accounts are restored as plugins start.
         player.remoteResolver = PluginPlaybackResolver.shared
+        player.onTrackStarted = { track in PlayHistoryStore.shared.record(track) }
         PluginManager.shared.pluginDidStart = { pluginID in
             Task { await AccountStore.shared.restoreSessions(pluginID: pluginID) }
         }

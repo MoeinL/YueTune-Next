@@ -301,6 +301,12 @@ final class LyricsSourceStore {
     private static func loadChoices() -> [String: String] {
         UserDefaults.standard.dictionary(forKey: choicesKey) as? [String: String] ?? [:]
     }
+
+    /// Per-song choices keyed by track id (for sync).
+    static var savedChoices: [String: String] {
+        get { loadChoices() }
+        set { UserDefaults.standard.set(newValue, forKey: choicesKey) }
+    }
 }
 
 /// AMLL TTML DB (github.com/amll-dev/amll-ttml-db): community word-by-word

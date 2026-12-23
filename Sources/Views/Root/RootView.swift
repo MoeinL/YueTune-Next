@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlayerService.self) private var player
     @Environment(UIState.self) private var ui
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -60,6 +61,11 @@ struct RootView: View {
         .task {
             DownloadManager.shared.bootstrap()
             await PluginManager.shared.bootstrap()
+            SyncManager.shared.attach(library: library)
+            await SyncManager.shared.autoSyncIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await SyncManager.shared.autoSyncIfNeeded() } }
         }
         .fileImporter(
             isPresented: $ui.isImporterPresented,

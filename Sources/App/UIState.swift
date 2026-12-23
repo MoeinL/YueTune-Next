@@ -118,5 +118,6 @@ enum SidebarItem: Hashable {
     case search
     case downloaded
     case downloads
+    case recent
     case playlist(UUID)
 }

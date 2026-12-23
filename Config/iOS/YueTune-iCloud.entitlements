@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Optional: iCloud (CloudKit) entitlements for builds signed with a PAID
+  Apple Developer team that owns the container below. Not wired into the
+  project by default, because free personal teams (and AltStore / SideStore
+  re-signing) cannot use iCloud and signing would fail. To use it, set
+  CODE_SIGN_ENTITLEMENTS = Config/iOS/YueTune-iCloud.entitlements for the
+  YueTune-iOS target in Xcode and enable the iCloud capability (CloudKit,
+  container iCloud.com.moeinl.yuetune or your own). The app detects the
+  entitlement at runtime and falls back to WebDAV / sync files without it.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.moeinl.yuetune</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+</dict>
+</plist>

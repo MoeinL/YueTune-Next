@@ -64,10 +64,16 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [lrc, LRC]
           - UTTypeIdentifier: com.moeinl.yuetune.codaplugin
-            UTTypeDescription: Coda Plugin
+            UTTypeDescription: YueTune 插件
             UTTypeConformsTo: [public.zip-archive, public.data]
             UTTypeTagSpecification:
               public.filename-extension: [codaplugin]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.moeinl.yuetune.backup
+            UTTypeDescription: YueTune 同步包
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [yuetunebackup]
         # Plugins may talk to plain-http hosts they list in plugin.json.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -103,10 +109,16 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [lrc, LRC]
           - UTTypeIdentifier: com.moeinl.yuetune.codaplugin
-            UTTypeDescription: Coda Plugin
+            UTTypeDescription: YueTune 插件
             UTTypeConformsTo: [public.zip-archive, public.data]
             UTTypeTagSpecification:
               public.filename-extension: [codaplugin]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.moeinl.yuetune.backup
+            UTTypeDescription: YueTune 同步包
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [yuetunebackup]
         # Plugins may talk to plain-http hosts they list in plugin.json.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -146,6 +158,8 @@ targets:
       - path: Sources/Services/Lyrics/LyricsAnnotator.swift
       - path: Sources/Services/Lyrics/LRCLIB.swift
       - path: Sources/Services/Offline/CacheIndex.swift
+      - path: Sources/Services/Sync/SyncCore.swift
+      - path: Sources/Services/Sync/EntitlementsReader.swift
       - path: Sources/Plugins/Core
     settings:
       base:

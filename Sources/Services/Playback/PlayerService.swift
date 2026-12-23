@@ -69,6 +69,8 @@ final class PlayerService {
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
     /// Resolves plugin songs (online search results) to playable URLs.
     @ObservationIgnored weak var remoteResolver: RemotePlaybackResolving?
+    /// Called when a song starts playing (最近播放).
+    @ObservationIgnored var onTrackStarted: (@MainActor (Track) -> Void)?
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var resumeAfterInterruption = false
 
@@ -388,6 +390,7 @@ final class PlayerService {
         }
         currentTime = 0
         duration = entry.track.duration
+        if autoplay { onTrackStarted?(entry.track) }
 
         if entry.track.isRemote {
             startRemoteLoad(entry, autoplay: autoplay)
@@ -596,6 +599,7 @@ final class PlayerService {
             currentTime = 0
             duration = currentTrack?.duration ?? 0
             if let track = currentTrack {
+                onTrackStarted?(track)
                 loadLyrics(for: track)
                 if track.isRemote { remoteResolver?.trackDidStart(track) }
             }

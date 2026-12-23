@@ -86,8 +86,9 @@ struct SettingsView: View {
                     NavigationLink { StorageSettingsView() } label: {
                         SettingsRowLabel(title: "存储空间", systemImage: "externaldrive")
                     }
-                    NavigationLink { ICloudPlaceholderView() } label: {
-                        SettingsRowLabel(title: "iCloud 同步", systemImage: "icloud", value: "已关闭")
+                    NavigationLink { SyncSettingsView() } label: {
+                        SettingsRowLabel(title: "iCloud 同步", systemImage: "icloud",
+                                         value: SyncManager.shared.backend == .off ? "已关闭" : SyncManager.shared.backend.title)
                     }
                 }
 
@@ -266,18 +267,6 @@ struct AutoMixPlaceholderView: View {
             Text("歌曲之间自动混音过渡将在后续版本提供。")
         }
         .navigationTitle("AutoMix")
-    }
-}
-
-@MainActor
-struct ICloudPlaceholderView: View {
-    var body: some View {
-        ContentUnavailableView {
-            Label("iCloud 同步", systemImage: "icloud")
-        } description: {
-            Text("歌单、播放记录、插件与设置的 iCloud 同步将在后续版本提供。")
-        }
-        .navigationTitle("iCloud 同步")
     }
 }
 
@@ -599,18 +588,21 @@ struct LogEntryRow: View {
 
 @MainActor
 struct AboutView: View {
-    private var version: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "\(v) (\(b))"
+    private var marketingVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
+
+    private var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
     var body: some View {
         Form {
             Section {
-                LabeledContent("版本", value: version)
-                LabeledContent("插件格式", value: "Coda 插件格式 \(CodaCompat.formatVersion)")
-                LabeledContent("兼容宿主版本", value: "Coda \(CodaCompat.hostVersion)")
+                LabeledContent("版本", value: marketingVersion)
+                LabeledContent("构建", value: buildNumber == "1" ? "本地构建" : "build-\(buildNumber)")
+                LabeledContent("插件兼容", value: ".codaplugin（格式 \(CodaCompat.formatVersion)）")
+                LabeledContent("插件接口版本", value: CodaCompat.hostVersion)
             }
             Section {
                 Link("GitHub · MoeinL/YueTune-Next", destination: URL(string: "https://github.com/MoeinL/YueTune-Next")!)
