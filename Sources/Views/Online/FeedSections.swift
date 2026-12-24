@@ -153,6 +153,7 @@ private struct HomePageWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat = 390
 }
 
+@MainActor
 extension View {
     /// Keeps `width` equal to this view's width (without wrapping it in a GeometryReader).
     func measureWidth(_ width: Binding<CGFloat>) -> some View {

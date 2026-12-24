@@ -290,7 +290,7 @@ enum HomeFeedPlanner {
 // MARK: - Ordering across platforms
 
 enum HomeOrdering {
-    struct Entry<Section>: Equatable where Section: Equatable {
+    struct Entry<Section> {
         var platform: Int
         var index: Int
         var rank: Int
@@ -299,7 +299,7 @@ enum HomeOrdering {
 
     /// Every platform's blocks in one list: by kind rank, then platform order,
     /// then the platform's own order. `rank` reads a block's rank.
-    static func merge<Section: Equatable>(_ perPlatform: [[Section]], rank: (Section) -> Int) -> [Entry<Section>] {
+    static func merge<Section>(_ perPlatform: [[Section]], rank: (Section) -> Int) -> [Entry<Section>] {
         var all: [Entry<Section>] = []
         for (p, sections) in perPlatform.enumerated() {
             for (i, s) in sections.enumerated() {
@@ -313,6 +313,8 @@ enum HomeOrdering {
         }
     }
 }
+
+extension HomeOrdering.Entry: Equatable where Section: Equatable {}
 
 // MARK: - Visibility
 
