@@ -141,7 +141,10 @@ private struct ExploreHome: View {
     @State private var recents = RecentSearchStore.shared
     @Environment(UIState.self) private var ui
 
-    private var platforms: [PlatformSource] { HomeFeedStore.homePlatforms(plugins) }
+    @State private var pageWidth: CGFloat = 390
+
+    private var allPlatforms: [PlatformSource] { HomeFeedStore.homePlatforms(plugins) }
+    private var platforms: [PlatformSource] { store.shownPlatforms(plugins, accounts: accounts) }
 
     private var reloadKey: String {
         platforms.map { "\($0.id):\(accounts.activeAccount(for: $0.id)?.id.uuidString ?? "-")" }.joined(separator: ",")
@@ -157,29 +160,44 @@ private struct ExploreHome: View {
 
     private var chartColumns: [ChartItem] {
         platforms.flatMap { source -> [ChartItem] in
-            guard let section = store.feed(source.id).sections.first(where: { $0.id == "charts" }) else { return [] }
+            guard let section = store.feed(source.id).exploreSections.first(where: { $0.id == "charts" }) else { return [] }
             return section.collections.prefix(PlatformHomeFeed.chartPreviewCount).map { chart in
                 ChartItem(chart: chart, songs: section.chartSongs[chart.id] ?? [], source: source)
             }
         }
     }
 
+    private var chartsLoading: Bool {
+        platforms.contains { source in
+            store.feed(source.id).exploreSections.contains { $0.id == "charts" && $0.state.isLoading }
+        }
+    }
+
     private var chartsMore: OnlineRoute? {
         for source in platforms {
-            if let section = store.feed(source.id).sections.first(where: { $0.id == "charts" }), section.state == .loaded {
+            if let section = store.feed(source.id).exploreSections.first(where: { $0.id == "charts" }), section.state == .loaded {
                 return section.more
             }
         }
         return nil
     }
 
-    private func sections(_ source: PlatformSource) -> [HomeSection] {
-        store.feed(source.id).visibleSections.filter { $0.placement == .explore && $0.id != "charts" }
+    private struct Block: Identifiable {
+        let source: PlatformSource
+        let section: HomeSection
+        var id: String { "\(source.id):\(section.id)" }
+    }
+
+    private var blocks: [Block] {
+        let list = platforms
+        let merged = HomeOrdering.merge(list.map { p in store.feed(p.id).exploreSections.filter { $0.id != "charts" } },
+                                        rank: { $0.rank })
+        return merged.map { Block(source: list[$0.platform], section: $0.section) }
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
+            LazyVStack(alignment: .leading, spacing: 32) {
                 if !recents.terms.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
@@ -221,17 +239,18 @@ private struct ExploreHome: View {
                         }
                         .scrollTargetBehavior(.viewAligned)
                     }
+                } else if chartsLoading {
+                    VStack(alignment: .leading, spacing: 14) {
+                        FeedSectionHeader(title: "排行榜")
+                        SkeletonBlock(layout: .songs)
+                    }
                 }
 
-                ForEach(platforms) { source in
-                    let feed = store.feed(source.id)
-                    ForEach(sections(source)) { section in
-                        VStack(alignment: .leading, spacing: 14) {
-                            FeedSectionHeader(title: section.title, more: section.state == .loaded ? section.more : nil)
-                            FeedSectionContent(section: section, source: source, feed: feed,
-                                               gridCollections: section.id.hasPrefix("shelf:") || section.id == "highQuality")
-                        }
-                    }
+                let multiple = platforms.count > 1
+                ForEach(blocks) { block in
+                    FeedBlock(section: block.section, source: block.source, feed: store.feed(block.source.id),
+                              showMark: multiple,
+                              gridCollections: block.section.id.hasPrefix("shelf:") || block.section.id == "highQuality")
                 }
 
                 if plugins.installedCount == 0 {
@@ -249,9 +268,11 @@ private struct ExploreHome: View {
                     .padding(.horizontal, 30)
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
-        .refreshable { await store.loadAll(platforms, refresh: true) }
+        .measureWidth($pageWidth)
+        .homeCardMetrics(pageWidth: pageWidth)
+        .refreshable { await store.loadAll(allPlatforms, refresh: true) }
         .task(id: reloadKey) { await store.loadAll(platforms, refresh: false) }
     }
 }

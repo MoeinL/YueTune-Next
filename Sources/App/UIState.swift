@@ -11,6 +11,20 @@ final class UIState {
 
     /// Presents the sign-in sheet for a platform (from 主页, detail pages, settings).
     var loginSourceID: String?
+    /// Presents 登录账号 (choose a platform, then sign in).
+    var showLoginPicker = false
+
+    /// Opens sign-in: straight to the platform when only one can sign in, else the picker.
+    func openLogin() {
+        let loginable = PluginManager.shared.platformSources.filter { $0.canLogin && $0.mode != .disabled }
+        if PluginManager.shared.installedCount == 0 {
+            openPluginSources()
+        } else if loginable.count == 1 {
+            loginSourceID = loginable[0].id
+        } else {
+            showLoginPicker = true
+        }
+    }
     /// Songs waiting for the 收藏到歌单 sheet.
     var collectTracks: [Track]?
     /// Song whose comments are shown.

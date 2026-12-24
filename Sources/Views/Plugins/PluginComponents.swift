@@ -55,6 +55,13 @@ struct SourceMarkView: View {
                 .applying(CGAffineTransform(scaleX: size / 24, y: size / 24))
                 .fill(color)
                 .frame(width: size, height: size)
+        } else if source?.manifest.mark?.glyph == nil, source?.id == "netease" {
+            NeteaseMark(color: color).frame(width: size, height: size)
+        } else if source?.manifest.mark?.glyph == nil, source?.id == "qishui" {
+            Image(systemName: "music.note")
+                .font(.system(size: size * 0.82, weight: .heavy))
+                .foregroundStyle(color)
+                .frame(width: size, height: size)
         } else {
             let text = source?.manifest.mark?.glyph.flatMap { $0.count <= 2 ? $0 : nil }
                 ?? String(source?.shortName.prefix(1) ?? "?")
@@ -65,6 +72,38 @@ struct SourceMarkView: View {
                     .foregroundStyle(color)
             }
             .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Line mark drawn for 网易云 (its plugin gives no glyph): an open ring with a
+/// small inner loop and stem, like a note curled into a circle. Drawn here, not an asset.
+struct NeteaseMark: View {
+    var color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = min(geo.size.width, geo.size.height)
+            let line = max(1.2, s / 11)
+            ZStack {
+                Circle()
+                    .trim(from: 0.12, to: 0.9)
+                    .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .rotationEffect(.degrees(-60))
+                    .padding(line / 2)
+                Circle()
+                    .stroke(color, lineWidth: line)
+                    .frame(width: s * 0.34, height: s * 0.34)
+                    .offset(x: -s * 0.02, y: s * 0.06)
+                Path { p in
+                    p.move(to: CGPoint(x: s * 0.62, y: s * 0.56))
+                    p.addCurve(to: CGPoint(x: s * 0.5, y: s * 0.2),
+                               control1: CGPoint(x: s * 0.7, y: s * 0.36),
+                               control2: CGPoint(x: s * 0.58, y: s * 0.22))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+            }
+            .frame(width: s, height: s)
         }
     }
 }
@@ -101,8 +140,11 @@ struct AvatarView: View {
 struct AccountCardView: View {
     let account: PluginAccount
     let source: PlatformSource?
+    /// For the active account: whether the platform shows in 推荐 / 探索 / 音乐库 (✓) or not (—).
+    var shown: Bool? = nil
 
     var body: some View {
+        let hidden = shown == false
         HStack(spacing: 14) {
             AvatarView(url: account.avatarURL, name: account.nickname)
             VStack(alignment: .leading, spacing: 4) {
@@ -124,18 +166,32 @@ struct AccountCardView: View {
                 }
             }
             Spacer(minLength: 8)
-            if account.isActive {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(Color.accentColor, .white)
+            if let shown {
+                ZStack {
+                    Circle().fill(.white.opacity(shown ? 1 : 0.22))
+                    Image(systemName: shown ? "checkmark" : "minus")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(shown ? Color.accentColor : .white)
+                }
+                .frame(width: 28, height: 28)
+                .accessibilityLabel(shown ? "已显示" : "已隐藏")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(PlatformStyle.cardGradient(for: source), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(PlatformStyle.cardGradient(for: source))
+                    .saturation(hidden ? 0.25 : 1)
+                if hidden {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black.opacity(0.35))
+                }
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
         .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(shown == nil ? "" : "点按切换是否在推荐和音乐库中显示")
     }
 }
 

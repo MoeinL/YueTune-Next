@@ -38,16 +38,20 @@ final class LibraryPlaylistsModel {
         var accountID: UUID
         var playlists: [RemoteCollection] = []
         var likedSongs: [RemoteSong]?
+        /// 收藏的专辑 (library@1.getUserAlbums).
+        var albums: [RemoteCollection] = []
         var state: OnlineLoadState = .loading
         var loadedAt: Date?
     }
 
     private(set) var lists: [String: PlatformLists] = [:]
 
-    /// Platforms with an active account whose plugin can list the user's playlists.
+    /// Platforms with an active account that the user shows (✓ on its card in 设置).
     func libraryPlatforms(_ plugins: PluginManager, _ accounts: AccountStore) -> [(PlatformSource, PluginAccount)] {
-        plugins.platformSources.compactMap { source in
-            guard source.mode != .disabled, let account = accounts.activeAccount(for: source.id) else { return nil }
+        let visibility = PlatformVisibilityStore.shared
+        return plugins.platformSources.compactMap { source in
+            guard source.mode != .disabled, visibility.isShown(source.id),
+                  let account = accounts.activeAccount(for: source.id) else { return nil }
             return (source, account)
         }
     }
@@ -83,6 +87,9 @@ final class LibraryPlaylistsModel {
             entry.likedSongs = (try? await client.likedSongs()) ?? entry.likedSongs ?? []
         } else {
             entry.likedSongs = nil
+        }
+        if client.supports("library@1", "getUserAlbums") {
+            entry.albums = (try? await client.userAlbums()) ?? entry.albums
         }
         entry.loadedAt = Date()
         lists[sourceID] = entry
@@ -127,6 +134,11 @@ final class LibraryPlaylistsModel {
     }
 
     var isLoading: Bool { lists.values.contains { $0.state == .loading } }
+
+    /// 收藏的专辑 of the shown platforms, in platform order.
+    func albums(platforms: [PlatformSource]) -> [RemoteCollection] {
+        platforms.flatMap { lists[$0.id]?.albums ?? [] }
+    }
 }
 
 // MARK: - 音乐库
@@ -145,6 +157,8 @@ struct MusicLibraryView: View {
     @State private var model = LibraryPlaylistsModel.shared
     @AppStorage("library.playlistSort") private var sortRaw = LibraryPlaylistSort.default.rawValue
     @State private var menuDestination: LibraryDestination?
+    @State private var visibility = PlatformVisibilityStore.shared
+    @State private var pageWidth: CGFloat = 390
 
     private var sort: LibraryPlaylistSort { LibraryPlaylistSort(rawValue: sortRaw) ?? .default }
     private var pairs: [(PlatformSource, PluginAccount)] { model.libraryPlatforms(plugins, accounts) }
@@ -163,11 +177,13 @@ struct MusicLibraryView: View {
                 header
                 playlistBar
                 grid
+                savedAlbums
             }
             .padding(.horizontal, 20)
             .padding(.top, 6)
             .padding(.bottom, 24)
         }
+        .measureWidth($pageWidth)
         .navigationTitle("音乐库")
         .toolbar {
             #if os(iOS)
@@ -200,6 +216,9 @@ struct MusicLibraryView: View {
                     if pairs.isEmpty {
                         AppMarkBadge(size: 20)
                         Text("YueTune").font(.subheadline).foregroundStyle(.secondary)
+                    } else if pairs.count == 1 {
+                        SourceMarkView(source: pairs[0].0, size: 17, color: .secondary)
+                        Text(pairs[0].0.name).font(.subheadline).foregroundStyle(.secondary)
                     } else {
                         ForEach(pairs, id: \.0.id) { pair in
                             SourceMarkView(source: pair.0, size: 19, color: .secondary)
@@ -282,14 +301,60 @@ struct MusicLibraryView: View {
     }
 
     private func signIn() {
-        let loginable = plugins.platformSources.filter { $0.canLogin && $0.mode != .disabled }
-        if plugins.installedCount == 0 {
-            ui.openPluginSources()
-        } else if loginable.count == 1 {
-            ui.loginSourceID = loginable[0].id
-        } else {
-            ui.showSettings = true
+        let hiddenSignedIn = plugins.platformSources.contains {
+            accounts.activeAccount(for: $0.id) != nil && !PlatformVisibilityStore.shared.isShown($0.id)
         }
+        // Signed in but every platform hidden: 设置 is where they come back.
+        if hiddenSignedIn { ui.showSettings = true } else { ui.openLogin() }
+    }
+
+    // MARK: 收藏的专辑
+
+    @ViewBuilder
+    private var savedAlbums: some View {
+        let platforms = pairs.map(\.0)
+        let albums = model.albums(platforms: platforms)
+        if !albums.isEmpty {
+            let owners = platforms.filter { !(model.lists[$0.id]?.albums.isEmpty ?? true) }
+            VStack(alignment: .leading, spacing: 14) {
+                Group {
+                    if owners.count == 1, let owner = owners.first {
+                        NavigationLink(value: OnlineRoute.grid(sourceID: owner.id, kind: .userAlbums, title: "收藏的专辑")) {
+                            albumsHeader(count: albums.count, chevron: true)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        albumsHeader(count: albums.count, chevron: false)
+                    }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 16) {
+                        ForEach(albums.prefix(20)) { album in
+                            HomeCollectionCard(collection: album, width: albumWidth, badge: true)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .padding(.horizontal, -20)
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private var albumWidth: CGFloat { (pageWidth - 56) / 2 }
+
+    private func albumsHeader(count: Int, chevron: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text("收藏的专辑").font(.system(size: 22, weight: .bold))
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text("\(count)").font(.subheadline).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
     }
 
     // MARK: Playlists

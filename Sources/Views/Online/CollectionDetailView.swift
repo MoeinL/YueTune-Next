@@ -19,6 +19,8 @@ struct OnlineDestination: View {
             CollectionGridView(sourceID: sourceID, kind: kind, title: title)
         case .profile(let sourceID):
             RemoteProfileView(sourceID: sourceID)
+        case .songList(let title, let songs):
+            LoadedSongListView(title: title, songs: songs)
         }
     }
 }

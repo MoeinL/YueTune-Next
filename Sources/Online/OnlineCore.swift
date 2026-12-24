@@ -33,6 +33,8 @@ enum OnlineRoute: Hashable {
     case grid(sourceID: String, kind: RemoteGridKind, title: String)
     /// The signed-in account's page (我的).
     case profile(sourceID: String)
+    /// Songs already loaded (a 推荐 block's 「更多」).
+    case songList(title: String, songs: [RemoteSong])
 }
 
 extension RemoteCollection {

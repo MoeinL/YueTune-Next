@@ -232,6 +232,43 @@ struct RemoteSongListView: View {
     }
 }
 
+/// A block's songs on their own page (「更多」 of 近期热播, 分地区热门, …).
+@MainActor
+struct LoadedSongListView: View {
+    let title: String
+    let songs: [RemoteSong]
+    @State private var shown = 100
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 12) {
+                    RemoteCoverImage(url: songs.first?.coverURL, cornerRadius: 20, pixels: 480)
+                        .frame(width: 170, height: 170)
+                        .shadow(color: .black.opacity(0.2), radius: 14, y: 8)
+                        .padding(.top, 12)
+                    Text(title).font(.title2.bold())
+                    Text("\(songs.count) 首").font(.caption).foregroundStyle(.secondary)
+                    RemotePlayButtons(songs: songs).padding(.horizontal, 20)
+                    Button { ui.collectTracks = songs.map { $0.toTrack() } } label: {
+                        Label("全部收藏到歌单", systemImage: "text.badge.plus").font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                }
+                RemoteSongList(songs: Array(songs.prefix(shown))) { if shown < songs.count { shown += 100 } }
+            }
+            .padding(.bottom, 24)
+        }
+        .background(alignment: .top) { CoverColorBackground(url: songs.first?.coverURL, height: 360) }
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
 // MARK: - 我的 (account page)
 
 @MainActor

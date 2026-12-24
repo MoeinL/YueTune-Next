@@ -17,7 +17,25 @@ struct SettingsView: View {
     @State private var isImporting = false
     @State private var loginSource: String?
     @State private var deepLink: SettingsDeepLink?
+    @State private var visibility = PlatformVisibilityStore.shared
     @Environment(UIState.self) private var ui
+
+    @ViewBuilder
+    private func accountMenu(_ account: PluginAccount) -> some View {
+        if account.isActive {
+            Button(visibility.isShown(account.sourceID) ? "在推荐和音乐库中隐藏" : "在推荐和音乐库中显示",
+                   systemImage: visibility.isShown(account.sourceID) ? "eye.slash" : "eye") {
+                visibility.toggle(account.sourceID)
+            }
+        } else {
+            Button("切换到这个账号", systemImage: "arrow.left.arrow.right") { Task { await accounts.activate(account.id) } }
+        }
+        Button("登录其他账号", systemImage: "person.crop.circle.badge.plus") { loginSource = account.sourceID }
+        Button("刷新会员状态", systemImage: "arrow.clockwise") { Task { await accounts.refreshMembership(account.id) } }
+        Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+            Task { await accounts.logout(account.id) }
+        }
+    }
 
     /// Platforms that can sign in but have no saved account yet.
     private var signedOutPlatforms: [PlatformSource] {
@@ -30,12 +48,22 @@ struct SettingsView: View {
                 if !accounts.accounts.isEmpty || !signedOutPlatforms.isEmpty {
                     Section {
                         ForEach(accounts.sortedAccounts) { account in
-                            AccountCardView(account: account, source: plugins.platform(account.sourceID))
+                            AccountCardView(account: account, source: plugins.platform(account.sourceID),
+                                            shown: account.isActive ? visibility.isShown(account.sourceID) : nil)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
                                 .contentShape(Rectangle())
-                                .onTapGesture { selectedAccount = account }
+                                .onTapGesture {
+                                    // Like the original: tapping the active account's card shows or hides
+                                    // the platform in 推荐 / 探索 / 音乐库 (✓ / —). Long press manages the account.
+                                    if account.isActive {
+                                        withAnimation(.easeOut(duration: 0.2)) { visibility.toggle(account.sourceID) }
+                                    } else {
+                                        selectedAccount = account
+                                    }
+                                }
+                                .contextMenu { accountMenu(account) }
                         }
                         ForEach(signedOutPlatforms) { source in
                             SignedOutCardView(source: source)
@@ -47,6 +75,10 @@ struct SettingsView: View {
                         }
                     } header: {
                         Text("账号管理")
+                    } footer: {
+                        if !accounts.accounts.isEmpty {
+                            Text("点按账号卡片选择在推荐、探索和音乐库中显示的平台；长按管理账号。")
+                        }
                     }
                 }
 

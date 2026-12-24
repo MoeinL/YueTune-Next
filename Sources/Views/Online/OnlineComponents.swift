@@ -240,46 +240,63 @@ extension View {
 @MainActor
 struct SkeletonBlock: View {
     let layout: HomeSection.Layout
+    var cardWidth: CGFloat = 176
 
     var body: some View {
         Group {
             switch layout {
             case .songs, .regional:
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(0..<4, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(0..<3, id: \.self) { _ in
                         HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 6).frame(width: 48, height: 48)
-                            VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 3).frame(width: 150, height: 11)
-                                RoundedRectangle(cornerRadius: 3).frame(width: 90, height: 9)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).frame(width: 48, height: 48)
+                            VStack(alignment: .leading, spacing: 7) {
+                                RoundedRectangle(cornerRadius: 3).frame(width: 150, height: 12)
+                                RoundedRectangle(cornerRadius: 3).frame(width: 96, height: 10)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
             case .artists:
-                HStack(spacing: 14) {
-                    ForEach(0..<5, id: \.self) { _ in Circle().frame(width: 92, height: 92) }
-                }
-                .padding(.horizontal, 16)
-            case .scenes, .shelves:
-                HStack(spacing: 8) {
-                    ForEach(0..<5, id: \.self) { _ in Capsule().frame(width: 72, height: 32) }
-                }
-                .padding(.horizontal, 16)
-            default:
-                HStack(spacing: 14) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        VStack(alignment: .leading, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 12).frame(width: 140, height: 140)
-                            RoundedRectangle(cornerRadius: 3).frame(width: 110, height: 10)
+                HStack(spacing: 16) {
+                    ForEach(0..<5, id: \.self) { _ in
+                        VStack(spacing: 6) {
+                            Circle().frame(width: 84, height: 84)
+                            RoundedRectangle(cornerRadius: 3).frame(width: 50, height: 10)
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
+            case .scenes:
+                HStack(spacing: 14) {
+                    ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 24, style: .continuous).frame(width: 118, height: 118) }
+                }
+                .padding(.horizontal, 20)
+            case .shelves:
+                HStack(spacing: 8) {
+                    ForEach(0..<5, id: \.self) { _ in Capsule().frame(width: 72, height: 32) }
+                }
+                .padding(.horizontal, 20)
+            default:
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        VStack(alignment: .leading, spacing: 8) {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .frame(width: cardWidth, height: cardWidth)
+                                .overlay {
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 26))
+                                        .foregroundStyle(Color.gray.opacity(0.45))
+                                }
+                            RoundedRectangle(cornerRadius: 3).frame(width: cardWidth * 0.6, height: 12)
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
             }
         }
-        .foregroundStyle(Color.gray.opacity(0.18))
+        .foregroundStyle(Color.gray.opacity(0.16))
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()
         .shimmering()

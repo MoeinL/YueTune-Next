@@ -48,6 +48,9 @@ struct RootView: View {
             .frame(minWidth: 420, minHeight: 540)
             #endif
         }
+        .sheet(isPresented: $ui.showLoginPicker) {
+            LoginPlatformPicker()
+        }
         .sheet(item: Binding(get: { ui.collectTracks.map(CollectTarget.init) }, set: { ui.collectTracks = $0?.tracks })) { target in
             CollectSheet(tracks: target.tracks)
                 .environment(library)
@@ -82,6 +85,7 @@ struct RootView: View {
             case .background:
                 AppLifecycle.wasBackground = true
                 player.checkpointListening()
+                player.saveSession()
                 PerformanceMonitor.shared.enterBackground()
                 AppLog.shared.add(.info, LogCategory.playback, "app background \(player.stateSummary)")
                 AppLog.shared.flush()

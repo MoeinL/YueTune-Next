@@ -116,6 +116,78 @@ final class PlayerService {
         applyRepeatMode()
         observePlayer()
         configureSystemIntegration()
+        restoreSession()
+    }
+
+    // MARK: - Last session (queue kept across launches)
+
+    private struct SavedSession: Codable {
+        var tracks: [Track]
+        var index: Int
+        var position: TimeInterval
+        var savedAt: Date
+    }
+
+    private struct PendingResume {
+        let entryID: UUID
+        let time: TimeInterval
+    }
+
+    @ObservationIgnored private var pendingResume: PendingResume?
+    @ObservationIgnored private var lastSessionSave = Date.distantPast
+
+    private static var sessionURL: URL { AppPaths.root.appendingPathComponent("playback-session.json") }
+
+    /// Saves the queue, the current song and the position (called on pause,
+    /// song change, every few seconds while playing and when the app goes to the background).
+    func saveSession() {
+        lastSessionSave = Date()
+        guard let index = currentIndex, !queue.isEmpty else {
+            try? FileManager.default.removeItem(at: Self.sessionURL)
+            return
+        }
+        let trimmed = PlaybackSessionRules.trim(queue.map(\.track), current: index)
+        let session = SavedSession(tracks: trimmed.items, index: trimmed.current, position: currentTime, savedAt: Date())
+        let url = Self.sessionURL
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(session) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+
+    /// Puts the last queue back, paused, so the mini player shows the last song.
+    private func restoreSession() {
+        guard let data = try? Data(contentsOf: Self.sessionURL),
+              let session = try? JSONDecoder().decode(SavedSession.self, from: data),
+              !session.tracks.isEmpty else { return }
+        let entries = session.tracks.map { QueueEntry(track: $0) }
+        let index = min(max(session.index, 0), entries.count - 1)
+        session.tracks.filter(\.isRemote).forEach(RemoteArtwork.register)
+        queue = entries
+        originalQueue = entries
+        currentIndex = index
+        duration = entries[index].track.duration
+        let resume = PlaybackSessionRules.resumePosition(saved: session.position, duration: duration)
+        currentTime = resume
+        if resume > 0 { pendingResume = PendingResume(entryID: entries[index].id, time: resume) }
+        AppLog.shared.add(.info, LogCategory.playback, "恢复上次的播放队列（\(entries.count) 首）")
+    }
+
+    /// Seeks a freshly loaded item to the saved position once it can play.
+    private func applyPendingResume(_ item: AVPlayerItem, entryID: UUID) {
+        guard let resume = pendingResume else { return }
+        pendingResume = nil
+        guard resume.entryID == entryID else { return }
+        currentTime = resume.time
+        Task { [weak self] in
+            for _ in 0..<100 {
+                if item.status == .readyToPlay { break }
+                if item.status == .failed { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let self, self.currentItem === item, item.status == .readyToPlay else { return }
+            self.player.seek(to: CMTime(seconds: resume.time, preferredTimescale: 600),
+                             toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+        }
     }
 
     // MARK: - Starting playback
@@ -183,6 +255,7 @@ final class PlayerService {
         pauseTransition()
         listenSession?.lastTick = nil
         publishNowPlaying()
+        saveSession()
     }
 
     func togglePlayPause() {
@@ -445,8 +518,10 @@ final class PlayerService {
         }
         currentItem = item
         player.insert(item, after: nil)
+        applyPendingResume(item, entryID: entry.id)
         preloadNext()
         loadLyrics(for: entry.track)
+        saveSession()
 
         if autoplay {
             audioSession.activate()
@@ -487,7 +562,9 @@ final class PlayerService {
                 self.itemPlayableURLs[ObjectIdentifier(item)] = url
                 self.currentItem = item
                 self.player.insert(item, after: nil)
+                self.applyPendingResume(item, entryID: entryID)
                 self.preloadNext()
+                self.saveSession()
                 if autoplay {
                     self.audioSession.activate()
                     self.player.play()
@@ -644,6 +721,7 @@ final class PlayerService {
         }
         updateLyricIndex()
         tickListening()
+        if isPlaying, Date().timeIntervalSince(lastSessionSave) > 15 { saveSession() }
         autoMixTick()
     }
 
