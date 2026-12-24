@@ -111,6 +111,7 @@ struct AppRouteRequest: Equatable {
 
 enum SidebarItem: Hashable {
     case home
+    case library
     case songs
     case albums
     case artists

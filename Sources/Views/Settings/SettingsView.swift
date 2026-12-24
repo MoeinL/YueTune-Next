@@ -110,7 +110,9 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button { dismiss() } label: { ToolbarRoundLabel(text: "完成") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("完成")
                 }
             }
             .sheet(isPresented: $showLogin) {

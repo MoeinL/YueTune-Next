@@ -35,8 +35,22 @@ struct HomeSection: Identifiable {
     /// The page behind 「更多」.
     var more: OnlineRoute?
     var requiresLogin = false
+    /// First songs of each chart (排行榜 on 探索), by collection id.
+    var chartSongs: [String: [RemoteSong]] = [:]
 
     var hasContent: Bool { !songs.isEmpty || !collections.isEmpty || !scenes.isEmpty || !shelves.isEmpty }
+
+    /// Which top-level page shows the block.
+    enum Placement { case recommend, explore }
+
+    /// 推荐 gets the personal blocks (feed, daily lists, radar, 猜你喜欢, 听歌模式);
+    /// 探索 gets the catalog (排行榜, 新碟, 歌手, 精品歌单, 新歌, 歌单广场 shelves).
+    var placement: Placement {
+        switch id {
+        case "charts", "newAlbums", "topArtists", "highQuality", "shelves", "regional": return .explore
+        default: return id.hasPrefix("shelf:") ? .explore : .recommend
+        }
+    }
 }
 
 struct HomeShelf: Identifiable, Hashable {
@@ -217,12 +231,7 @@ final class PlatformHomeFeed {
             p.hero.fm = .idle
         }
 
-        // 我的 (signed in).
-        if loggedIn, has("library@1", "getUserPlaylists") {
-            p.sections.append(HomeSection(id: "mine", title: "我的歌单", layout: .mine,
-                                          more: .profile(sourceID: id), requiresLogin: true))
-            p.jobs.append(.mine)
-        }
+        // 我的歌单 are shown in 音乐库, which loads them itself.
 
         // Discovery blocks of coda.home@1.
         var usedSlots: Set<String> = []
@@ -306,7 +315,7 @@ final class PlatformHomeFeed {
         }
 
         if has("coda.home@1", "getListeningScenes") {
-            p.sections.append(HomeSection(id: "scenes", title: "场景模式", layout: .scenes, requiresLogin: false))
+            p.sections.append(HomeSection(id: "scenes", title: "听歌模式", layout: .scenes, requiresLogin: false))
             p.jobs.append(.scenes)
         }
 
@@ -384,6 +393,7 @@ final class PlatformHomeFeed {
                     section.collections = Self.collections(value, kind: kind, sourceID: client.sourceID)
                     section.state = .loaded
                 }
+                if id == "charts" { await loadChartPreviews(client: client, gen: gen) }
             } catch {
                 guard gen == generation else { return }
                 update(id) { $0.state = error.onlineState }
@@ -417,7 +427,25 @@ final class PlatformHomeFeed {
                     guard let id = s["id"]?.stringValue, let title = s["title"]?.stringValue else { return nil }
                     return HomeShelf(id: id, title: title)
                 }
-                update("shelves") { $0.shelves = list; $0.state = .loaded }
+                // The first shelves are shown inline on 探索; the rest stay as chips.
+                let inline = Array(list.prefix(Self.inlineShelfCount))
+                update("shelves") {
+                    $0.shelves = Array(list.dropFirst(Self.inlineShelfCount))
+                    $0.title = inline.isEmpty ? "歌单广场" : "更多分类"
+                    $0.state = .loaded
+                }
+                if let anchor = sections.firstIndex(where: { $0.id == "shelves" }) {
+                    let fresh = inline.filter { shelf in !sections.contains { $0.id == "shelf:\(shelf.id)" } }.map { shelf in
+                        HomeSection(id: "shelf:\(shelf.id)", title: shelf.title, layout: .collections,
+                                    more: .grid(sourceID: sourceID, kind: .shelf(shelf.id), title: shelf.title))
+                    }
+                    sections.insert(contentsOf: fresh, at: anchor)
+                }
+                await withTaskGroup(of: Void.self) { group in
+                    for shelf in inline {
+                        group.addTask { await self.loadShelf(shelf, client: client, gen: gen) }
+                    }
+                }
             } catch {
                 guard gen == generation else { return }
                 update("shelves") { $0.state = error.onlineState }
@@ -430,6 +458,39 @@ final class PlatformHomeFeed {
             } catch {
                 guard gen == generation else { return }
                 update("mine") { $0.state = error.onlineState }
+            }
+        }
+    }
+
+    static let inlineShelfCount = 6
+    static let chartPreviewCount = 4
+
+    private func loadShelf(_ shelf: HomeShelf, client: PluginSourceClient, gen: Int) async {
+        let id = "shelf:\(shelf.id)"
+        do {
+            let page = try await client.sectionItems(shelf.id, offset: 0, limit: 6)
+            guard gen == generation else { return }
+            update(id) { $0.collections = page.items; $0.state = .loaded }
+        } catch {
+            guard gen == generation else { return }
+            update(id) { $0.state = error.onlineState }
+        }
+    }
+
+    /// Loads the first songs of the first few charts for the 排行榜 columns.
+    private func loadChartPreviews(client: PluginSourceClient, gen: Int) async {
+        guard let charts = sections.first(where: { $0.id == "charts" })?.collections.prefix(Self.chartPreviewCount),
+              !charts.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for chart in charts {
+                group.addTask {
+                    guard let detail = try? await client.playlistDetail(chart.json) else { return }
+                    let songs = detail.1
+                    await MainActor.run {
+                        guard gen == self.generation else { return }
+                        self.update("charts") { $0.chartSongs[chart.id] = Array(songs.prefix(10)) }
+                    }
+                }
             }
         }
     }
@@ -500,6 +561,18 @@ final class HomeFeedStore {
         let f = PlatformHomeFeed(sourceID: sourceID)
         feeds[sourceID] = f
         return f
+    }
+
+    /// Loads (or refreshes) every platform's feed at once (推荐 and 探索 share them).
+    func loadAll(_ platforms: [PlatformSource], refresh: Bool) async {
+        let list = platforms.map { feed($0.id) }
+        await withTaskGroup(of: Void.self) { group in
+            for f in list {
+                group.addTask {
+                    if refresh { await f.load(refresh: true) } else { await f.loadIfNeeded() }
+                }
+            }
+        }
     }
 
     /// Platforms whose plugin offers anything for the home page.

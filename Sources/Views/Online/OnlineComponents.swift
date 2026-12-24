@@ -174,12 +174,17 @@ struct CompactSongCell: View {
                     .font(.subheadline)
                     .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
                     .lineLimit(1)
-                Text(song.artistText)
+                Text(song.albumName.isEmpty ? song.artistText : "\(song.artistText) - \(song.albumName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if song.duration > 0 {
+                Text(Formatting.time(song.duration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
         }
         .contentShape(Rectangle())
     }

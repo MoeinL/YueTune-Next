@@ -138,7 +138,7 @@ struct RootView: View {
     private var libraryLayout: some View {
         #if os(iOS)
         if horizontalSizeClass == .compact {
-            PhoneTabView()
+            PhoneShell()
         } else {
             SplitLibraryView()
         }

@@ -24,12 +24,13 @@ struct SplitLibraryView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection ?? .home {
-        case .home: HomeView()
+        case .home: RecommendView()
+        case .library: MusicLibraryView()
         case .songs: SongsView()
         case .albums: AlbumsView()
         case .artists: ArtistsView()
         case .playlists: PlaylistsView()
-        case .search: SearchView()
+        case .search: ExploreView()
         case .downloaded: DownloadedSongsView()
         case .downloads: DownloadsView()
         case .recent: RecentlyPlayedView()
@@ -47,11 +48,12 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $selection) {
-            Section("在线") {
-                Label("主页", systemImage: "house").tag(SidebarItem.home)
-                Label("搜索", systemImage: "magnifyingglass").tag(SidebarItem.search)
+            Section {
+                Label("推荐", systemImage: "house").tag(SidebarItem.home)
+                Label("探索", systemImage: "safari").tag(SidebarItem.search)
             }
-            Section("资料库") {
+            Section("音乐库") {
+                Label("音乐库", systemImage: "music.note.square.stack").tag(SidebarItem.library)
                 Label("歌曲", systemImage: "music.note").tag(SidebarItem.songs)
                 Label("专辑", systemImage: "square.stack").tag(SidebarItem.albums)
                 Label("艺人", systemImage: "music.mic").tag(SidebarItem.artists)
@@ -96,111 +98,6 @@ struct SidebarView: View {
     }
 }
 
-/// iPhone (compact width): tabs.
-@MainActor
-struct PhoneTabView: View {
-    @State private var selectedTab = 0
-
-    var body: some View {
-        TabView(selection: $selectedTab) {
-            tab(0) { HomeView() }
-                .tabItem { Label("主页", systemImage: "house.fill") }
-                .tag(0)
-            tab(1) { LibraryHubView() }
-                .tabItem { Label("资料库", systemImage: "music.note.house") }
-                .tag(1)
-            tab(2) { SearchView() }
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-                .tag(2)
-        }
-    }
-
-    private func tab<Content: View>(_ index: Int, @ViewBuilder _ content: () -> Content) -> some View {
-        RoutedNavigationStack(isActive: selectedTab == index) {
-            content()
-                .toolbar {
-                    #if os(iOS)
-                    ToolbarItem(placement: .topBarLeading) { SettingsToolbarButton() }
-                    #else
-                    ToolbarItem { SettingsToolbarButton() }
-                    #endif
-                }
-        }
-        .miniPlayerInset()
-    }
-}
-
-/// 资料库 tab on iPhone: the local library's sections and playlists.
-@MainActor
-struct LibraryHubView: View {
-    @Environment(LibraryStore.self) private var library
-    @Environment(UIState.self) private var ui
-
-    var body: some View {
-        List {
-            Section {
-                NavigationLink { SongsView() } label: { hubRow("歌曲", "music.note", library.tracks.count) }
-                NavigationLink { AlbumsView() } label: { hubRow("专辑", "square.stack", library.albums.count) }
-                NavigationLink { ArtistsView() } label: { hubRow("艺人", "music.mic", library.artists.count) }
-                NavigationLink { PlaylistsView() } label: { hubRow("歌单", "music.note.list", library.playlists.count) }
-            }
-            Section {
-                NavigationLink { RecentlyPlayedView() } label: {
-                    hubRow("最近播放", "clock", PlayHistoryStore.shared.entries.count)
-                }
-                NavigationLink { ListeningReportView() } label: {
-                    HStack {
-                        Image(systemName: "chart.bar.xaxis").foregroundStyle(Color.accentColor).frame(width: 28)
-                        Text("听歌报告")
-                    }
-                }
-                NavigationLink(value: OfflineRoute.downloaded) {
-                    hubRow("已下载", "arrow.down.circle", DownloadManager.shared.completed.count)
-                }
-                NavigationLink(value: OfflineRoute.downloads) {
-                    hubRow("下载管理", "arrow.down.to.line.circle", DownloadManager.shared.activeCount)
-                }
-            }
-            if !library.playlists.isEmpty {
-                Section("我的歌单") {
-                    ForEach(library.playlists) { playlist in
-                        NavigationLink(value: PlaylistRoute(id: playlist.id)) {
-                            HStack(spacing: 12) {
-                                ArtworkView(trackID: library.tracks(in: playlist).first?.id, cornerRadius: 6, pixelSize: 120)
-                                    .frame(width: 44, height: 44)
-                                VStack(alignment: .leading) {
-                                    Text(playlist.name)
-                                    Text("\(playlist.trackIDs.count) 首").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("资料库")
-        .toolbar {
-            ToolbarItem {
-                Menu {
-                    Button("导入音乐…", systemImage: "square.and.arrow.down") { ui.isImporterPresented = true }
-                    Button("新建歌单…", systemImage: "plus") { ui.promptNewPlaylist() }
-                } label: {
-                    Label("添加", systemImage: "plus")
-                }
-            }
-        }
-    }
-
-    private func hubRow(_ title: String, _ symbol: String, _ count: Int) -> some View {
-        HStack {
-            Image(systemName: symbol).foregroundStyle(Color.accentColor).frame(width: 28)
-            Text(title)
-            Spacer()
-            Text("\(count)").foregroundStyle(.secondary)
-        }
-    }
-}
-
 // MARK: - Shared modifiers
 
 @MainActor
@@ -211,6 +108,7 @@ extension View {
             .navigationDestination(for: AlbumRoute.self) { AlbumDetailView(albumID: $0.id) }
             .navigationDestination(for: ArtistRoute.self) { ArtistDetailView(artistName: $0.name) }
             .navigationDestination(for: PlaylistRoute.self) { PlaylistDetailView(playlistID: $0.id) }
+            .navigationDestination(for: LibraryDestination.self) { LibraryDestinationView(destination: $0) }
             .navigationDestination(for: OfflineRoute.self) { route in
                 switch route {
                 case .downloads: DownloadsView()
