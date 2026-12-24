@@ -11,89 +11,138 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var plugins = PluginManager.shared
     @State private var accounts = AccountStore.shared
-    @State private var selectedAccount: PluginAccount?
-    @State private var showLogin = false
+    @State private var addAccount: AddAccountTarget?
+    @State private var updates = AccountUpdateTracker()
+    @State private var refreshingAccounts: Set<UUID> = []
     @State private var notice: String?
     @State private var isImporting = false
-    @State private var loginSource: String?
     @State private var deepLink: SettingsDeepLink?
     @State private var visibility = PlatformVisibilityStore.shared
     @Environment(UIState.self) private var ui
 
-    @ViewBuilder
-    private func accountMenu(_ account: PluginAccount) -> some View {
-        if account.isActive {
-            Button(visibility.isShown(account.sourceID) ? "在推荐和音乐库中隐藏" : "在推荐和音乐库中显示",
-                   systemImage: visibility.isShown(account.sourceID) ? "eye.slash" : "eye") {
-                visibility.toggle(account.sourceID)
-            }
-        } else {
-            Button("切换到这个账号", systemImage: "arrow.left.arrow.right") { Task { await accounts.activate(account.id) } }
+    /// Platforms that get a card: every platform that can sign in.
+    private var loginablePlatforms: [PlatformSource] {
+        plugins.platformSources.filter { $0.canLogin && $0.mode != .disabled }
+    }
+
+    /// The account a platform's card shows: its active one, else its newest.
+    private func cardAccount(_ platformID: String) -> PluginAccount? {
+        accounts.activeAccount(for: platformID) ?? accounts.accounts(for: platformID).last
+    }
+
+    private var cards: [AccountCardEntry] {
+        var map: [String: String] = [:]
+        for account in accounts.accounts {
+            if let a = cardAccount(account.sourceID) { map[account.sourceID] = a.id.uuidString }
         }
-        Button("登录其他账号", systemImage: "person.crop.circle.badge.plus") { loginSource = account.sourceID }
-        Button("刷新会员状态", systemImage: "arrow.clockwise") { Task { await accounts.refreshMembership(account.id) } }
-        Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-            Task { await accounts.logout(account.id) }
+        return AccountCardRules.cards(platforms: loginablePlatforms.map(\.id), accounts: map,
+                                      visibility: visibility.visibility)
+    }
+
+    @ViewBuilder
+    private func accountMenu(_ entry: AccountCardEntry) -> some View {
+        let name = plugins.platform(entry.platformID)?.name ?? entry.platformID
+        Button(entry.shown ? "不在推荐和音乐库中显示" : "在推荐和音乐库中显示",
+               systemImage: entry.shown ? "minus.circle" : "checkmark.circle") { toggle(entry) }
+        if let account = cardAccount(entry.platformID) {
+            let others = accounts.accounts(for: entry.platformID).filter { $0.id != account.id }
+            if !account.isActive {
+                Button("使用这个账号", systemImage: "checkmark") { Task { await accounts.activate(account.id) } }
+            }
+            ForEach(others) { other in
+                Button("切换到 \(other.nickname)", systemImage: "arrow.left.arrow.right") {
+                    Task { await accounts.activate(other.id) }
+                }
+            }
+            Button("登录其他账号", systemImage: "person.crop.circle.badge.plus") {
+                addAccount = AddAccountTarget(sourceID: entry.platformID)
+            }
+            Button("刷新会员状态", systemImage: "arrow.clockwise") { refresh(account.id) }
+            Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                Task { await accounts.logout(account.id) }
+            }
+        } else if plugins.platform(entry.platformID)?.canLogin == true {
+            Button("登录\(name)", systemImage: "person.crop.circle.badge.plus") {
+                addAccount = AddAccountTarget(sourceID: entry.platformID)
+            }
         }
     }
 
-    /// Platforms that can sign in but have no saved account yet.
-    private var signedOutPlatforms: [PlatformSource] {
-        plugins.platformSources.filter { $0.canLogin && $0.mode != .disabled && accounts.accounts(for: $0.id).isEmpty }
+    /// Tapping a card only selects (✓) or deselects (—) the platform, like the
+    /// original. Then 「正在更新账号…」 shows briefly while the selected
+    /// account's membership is looked up again.
+    private func toggle(_ entry: AccountCardEntry) {
+        withAnimation(.easeOut(duration: 0.2)) { visibility.toggle(entry.platformID) }
+        #if os(iOS)
+        UISelectionFeedbackGenerator().selectionChanged()
+        #endif
+        let account = visibility.isShown(entry.platformID) ? accounts.activeAccount(for: entry.platformID) : nil
+        let started = Date().timeIntervalSince1970
+        let token = withAnimation(.easeOut(duration: 0.2)) { updates.begin() }
+        Task {
+            if let account {
+                refreshingAccounts.insert(account.id)
+                await accounts.refreshMembership(account.id)
+                refreshingAccounts.remove(account.id)
+            }
+            let wait = AccountUpdateTracker.remainingDelay(started: started, now: Date().timeIntervalSince1970)
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            withAnimation(.easeOut(duration: 0.25)) { updates.end(token) }
+        }
+    }
+
+    private func refresh(_ accountID: UUID) {
+        refreshingAccounts.insert(accountID)
+        Task {
+            await accounts.refreshMembership(accountID)
+            refreshingAccounts.remove(accountID)
+        }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                if !accounts.accounts.isEmpty || !signedOutPlatforms.isEmpty {
+                let list = cards
+                if !list.isEmpty {
                     Section {
-                        ForEach(accounts.sortedAccounts) { account in
-                            AccountCardView(account: account, source: plugins.platform(account.sourceID),
-                                            shown: account.isActive ? visibility.isShown(account.sourceID) : nil)
+                        ForEach(list) { entry in
+                            let account = cardAccount(entry.platformID)
+                            AccountCardView(account: account, source: plugins.platform(entry.platformID),
+                                            shown: entry.shown,
+                                            refreshing: account.map { refreshingAccounts.contains($0.id) } ?? false)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    // Like the original: tapping the active account's card shows or hides
-                                    // the platform in 推荐 / 探索 / 音乐库 (✓ / —). Long press manages the account.
-                                    if account.isActive {
-                                        withAnimation(.easeOut(duration: 0.2)) { visibility.toggle(account.sourceID) }
-                                    } else {
-                                        selectedAccount = account
-                                    }
-                                }
-                                .contextMenu { accountMenu(account) }
-                        }
-                        ForEach(signedOutPlatforms) { source in
-                            SignedOutCardView(source: source)
-                                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .contentShape(Rectangle())
-                                .onTapGesture { loginSource = source.id }
+                                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                .onTapGesture { toggle(entry) }
+                                .contextMenu { accountMenu(entry) }
                         }
                     } header: {
                         Text("账号管理")
-                    } footer: {
-                        if !accounts.accounts.isEmpty {
-                            Text("点按账号卡片选择在推荐、探索和音乐库中显示的平台；长按管理账号。")
-                        }
                     }
                 }
 
                 Section {
-                    Button { showLogin = true } label: {
-                        SettingsRowLabel(title: "登录账号", systemImage: "person.crop.circle.badge.plus", tinted: true)
+                    let busy = updates.isUpdating
+                    Button { addAccount = AddAccountTarget(sourceID: nil) } label: {
+                        SettingsRowLabel(title: "登录账号", systemImage: "person.crop.circle.badge.plus", tinted: !busy)
                     }
                     Button { exportAccounts() } label: {
-                        SettingsRowLabel(title: "导出登录数据到剪贴板", systemImage: "square.and.arrow.up", tinted: true)
+                        SettingsRowLabel(title: "导出登录数据到剪贴板", systemImage: "square.and.arrow.up", tinted: !busy)
                     }
                     .disabled(accounts.accounts.isEmpty)
                     Button { importAccounts() } label: {
-                        SettingsRowLabel(title: "从剪贴板导入登录数据", systemImage: "square.and.arrow.down", tinted: true)
+                        SettingsRowLabel(title: "从剪贴板导入登录数据", systemImage: "square.and.arrow.down", tinted: !busy)
                     }
                     .disabled(isImporting)
+                    if busy {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在更新账号…").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .transition(.opacity)
+                    }
                 }
 
                 Section {
@@ -147,20 +196,8 @@ struct SettingsView: View {
                         .accessibilityLabel("完成")
                 }
             }
-            .sheet(isPresented: $showLogin) {
-                LoginPlatformPicker()
-            }
-            .sheet(item: Binding(get: { loginSource.map(SettingsLoginTarget.init) }, set: { loginSource = $0?.id })) { target in
-                NavigationStack {
-                    LoginView(sourceID: target.id, onFinished: { loginSource = nil })
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("关闭") { loginSource = nil } }
-                        }
-                }
-                .pluginUIPresenter(level: 2)
-                #if os(macOS)
-                .frame(minWidth: 420, minHeight: 540)
-                #endif
+            .sheet(item: $addAccount) { target in
+                AddAccountSheet(initialSourceID: target.sourceID)
             }
             .navigationDestination(item: $deepLink) { link in
                 switch link {
@@ -173,19 +210,6 @@ struct SettingsView: View {
                     ui.settingsDeepLink = nil
                     deepLink = link
                 }
-            }
-            .confirmationDialog(selectedAccount.map { "\($0.nickname)" } ?? "", isPresented: Binding(
-                get: { selectedAccount != nil }, set: { if !$0 { selectedAccount = nil } }
-            ), titleVisibility: .visible) {
-                if let account = selectedAccount {
-                    if !account.isActive {
-                        Button("切换到这个账号") { Task { await accounts.activate(account.id) } }
-                    }
-                    Button("登录其他账号") { loginSource = account.sourceID }
-                    Button("刷新会员状态") { Task { await accounts.refreshMembership(account.id) } }
-                    Button("退出登录", role: .destructive) { Task { await accounts.logout(account.id) } }
-                }
-                Button("取消", role: .cancel) {}
             }
             .alert("提示", isPresented: Binding(get: { notice != nil || accounts.lastError != nil },
                                               set: { if !$0 { notice = nil; accounts.lastError = nil } })) {
@@ -228,44 +252,10 @@ struct SettingsView: View {
     }
 }
 
-private struct SettingsLoginTarget: Identifiable {
-    let id: String
-}
-
-/// Card for a platform that can sign in but has no account yet.
-@MainActor
-struct SignedOutCardView: View {
-    let source: PlatformSource
-
-    var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(.white.opacity(0.25))
-                Image(systemName: "person.fill").font(.system(size: 22)).foregroundStyle(.white)
-            }
-            .frame(width: 52, height: 52)
-            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    SourceMarkView(source: source, size: 17, color: .white)
-                    Text(source.name).font(.headline).foregroundStyle(.white)
-                }
-                Text("未登录 · 点按登录")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.9))
-            }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").foregroundStyle(.white.opacity(0.8))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(PlatformStyle.cardGradient(for: source))
-                .opacity(0.75)
-        }
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
-    }
+/// Opens 添加音乐平台账号, optionally on one platform.
+struct AddAccountTarget: Identifiable {
+    let sourceID: String?
+    var id: String { sourceID ?? "-" }
 }
 
 // MARK: - Source modes (plugin detail)

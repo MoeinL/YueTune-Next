@@ -170,6 +170,65 @@ final class HomeFeedCoreTests: XCTestCase {
         XCTAssertTrue(v.isShown("netease"))
     }
 
+    func testAccountCardsOrderAndSelection() {
+        var v = PlatformVisibility()
+        v.toggle("spotify")
+        let cards = AccountCardRules.cards(platforms: ["netease", "qishui", "spotify"],
+                                           accounts: ["spotify": "A", "qishui": "B"], visibility: v)
+        XCTAssertEqual(cards.map(\.platformID), ["qishui", "spotify", "netease"])
+        XCTAssertEqual(cards.map(\.isSignedIn), [true, true, false])
+        XCTAssertEqual(cards.map(\.shown), [true, false, true])
+        // Signed-out platforms can be deselected too.
+        v.toggle("netease")
+        let again = AccountCardRules.cards(platforms: ["netease", "qishui", "spotify"],
+                                           accounts: ["spotify": "A", "qishui": "B"], visibility: v)
+        XCTAssertFalse(again.first { $0.platformID == "netease" }!.shown)
+        XCTAssertFalse(AccountCardRules.allHidden(again))
+        v.toggle("qishui")
+        let none = AccountCardRules.cards(platforms: ["netease", "qishui", "spotify"],
+                                          accounts: ["spotify": "A", "qishui": "B"], visibility: v)
+        XCTAssertTrue(AccountCardRules.allHidden(none))
+        XCTAssertFalse(AccountCardRules.allHidden([]))
+        // The visibility the cards show is the one the home pages filter by.
+        XCTAssertEqual(v.filter(["netease", "qishui", "spotify"], id: { $0 }), [])
+        v.toggle("spotify")
+        XCTAssertEqual(v.filter(["netease", "qishui", "spotify"], id: { $0 }), ["spotify"])
+    }
+
+    func testAccountCardsKeepOrphanAccounts() {
+        let cards = AccountCardRules.cards(platforms: ["netease"], accounts: ["kuwo": "K"], visibility: PlatformVisibility())
+        XCTAssertEqual(cards.map(\.platformID), ["kuwo", "netease"])
+        let dup = AccountCardRules.cards(platforms: ["netease", "netease"], accounts: [:], visibility: PlatformVisibility())
+        XCTAssertEqual(dup.count, 1)
+    }
+
+    func testAccountCardTexts() {
+        XCTAssertEqual(AccountCardRules.statusLine(nickname: nil, membership: "非会员", refreshing: false), "未登录")
+        XCTAssertEqual(AccountCardRules.statusLine(nickname: "", membership: "非会员", refreshing: true), "未登录")
+        XCTAssertEqual(AccountCardRules.statusLine(nickname: "Q", membership: "会员状态未知", refreshing: false), "Q · 会员状态未知")
+        XCTAssertEqual(AccountCardRules.statusLine(nickname: "Q", membership: "黑胶 VIP", refreshing: true), "Q · 查询中…")
+        XCTAssertEqual(AccountCardRules.shortName("汽水音乐"), "汽水")
+        XCTAssertEqual(AccountCardRules.shortName("网易云音乐"), "网易云")
+        XCTAssertEqual(AccountCardRules.shortName("Spotify"), "Spotify")
+        XCTAssertEqual(AccountCardRules.shortName("音乐"), "音乐")
+    }
+
+    func testAccountUpdateTracker() {
+        var t = AccountUpdateTracker()
+        XCTAssertFalse(t.isUpdating)
+        let a = t.begin()
+        let b = t.begin()
+        XCTAssertTrue(t.isUpdating)
+        t.end(a)
+        XCTAssertTrue(t.isUpdating)
+        t.end(b)
+        XCTAssertFalse(t.isUpdating)
+        t.end(b)
+        XCTAssertFalse(t.isUpdating)
+        XCTAssertEqual(AccountUpdateTracker.remainingDelay(started: 10, now: 10.3), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(AccountUpdateTracker.remainingDelay(started: 10, now: 12), 0)
+    }
+
     func testCapabilitiesFromJSON() {
         let blocks = HomeCapabilities.blocks(from: [
             .object(["slot": .string("madeForYou"), "title": .string("为你打造"), "layout": .string("playlists"), "requiresLogin": .bool(true)]),

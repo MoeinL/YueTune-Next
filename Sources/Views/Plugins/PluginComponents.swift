@@ -135,46 +135,68 @@ struct AvatarView: View {
     }
 }
 
-/// The colored account card of 设置 → 账号管理.
+/// The colored account card of 设置 → 账号管理 (also the header of a platform's 我的 page).
+/// In 设置 the card has a round selection mark on the right: ✓ (white circle)
+/// when the platform shows in 推荐 / 探索 / 音乐库, — on a dark, desaturated
+/// card when it does not. There is no chevron: tapping only selects.
 @MainActor
 struct AccountCardView: View {
-    let account: PluginAccount
+    /// The signed-in account, nil for a platform that is not signed in.
+    let account: PluginAccount?
     let source: PlatformSource?
-    /// For the active account: whether the platform shows in 推荐 / 探索 / 音乐库 (✓) or not (—).
+    /// Selection mark in 设置 (✓ / —); nil hides the mark.
     var shown: Bool? = nil
+    /// Membership is being looked up again (status line reads 查询中…).
+    var refreshing = false
 
     var body: some View {
         let hidden = shown == false
         HStack(spacing: 14) {
-            AvatarView(url: account.avatarURL, name: account.nickname)
+            if let account {
+                AvatarView(url: account.avatarURL, name: account.nickname)
+            } else {
+                ZStack {
+                    Circle().fill(.white.opacity(0.25))
+                    Image(systemName: "person.fill").font(.system(size: 22)).foregroundStyle(.white)
+                }
+                .frame(width: 52, height: 52)
+                .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
+            }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     SourceMarkView(source: source, size: 17, color: .white)
-                    Text(source?.name ?? account.sourceID)
+                    Text(source?.name ?? account?.sourceID ?? "")
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
                 }
                 HStack(spacing: 6) {
-                    Circle()
-                        .strokeBorder(.white, lineWidth: account.isMember == true ? 0 : 2.5)
-                        .background(Circle().fill(account.isMember == true ? Color.green : .clear))
-                        .frame(width: 13, height: 13)
-                    Text("\(account.nickname) · \(account.membershipTitle)")
+                    if account != nil {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 11, height: 11)
+                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                    }
+                    Text(AccountCardRules.statusLine(nickname: account?.nickname,
+                                                     membership: account?.membershipTitle ?? "",
+                                                     refreshing: refreshing))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.95))
                         .lineLimit(1)
+                        .contentTransition(.opacity)
                 }
             }
             Spacer(minLength: 8)
             if let shown {
                 ZStack {
-                    Circle().fill(.white.opacity(shown ? 1 : 0.22))
+                    Circle().fill(shown ? Color.white : Color.black.opacity(0.32))
                     Image(systemName: shown ? "checkmark" : "minus")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(shown ? Color.accentColor : .white)
                 }
                 .frame(width: 28, height: 28)
-                .accessibilityLabel(shown ? "已显示" : "已隐藏")
+                .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 14)
@@ -182,16 +204,26 @@ struct AccountCardView: View {
         .background {
             ZStack {
                 RoundedRectangle(cornerRadius: 22, style: .continuous).fill(PlatformStyle.cardGradient(for: source))
-                    .saturation(hidden ? 0.25 : 1)
+                    .saturation(hidden ? 0.18 : 1)
                 if hidden {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black.opacity(0.35))
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black.opacity(0.38))
                 }
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 1))
         .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(shown == nil ? "" : "点按切换是否在推荐和音乐库中显示")
+        .accessibilityValue(shown.map { $0 ? "已选中" : "未选中" } ?? "")
+        .accessibilityHint(shown == nil ? "" : "点按选择是否在推荐、探索和音乐库中显示这个平台")
+        .accessibilityAddTraits(traits)
+    }
+
+    private var traits: AccessibilityTraits {
+        switch shown {
+        case true?: return [.isButton, .isSelected]
+        case false?: return [.isButton]
+        case nil: return []
+        }
     }
 }
 

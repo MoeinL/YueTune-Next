@@ -46,7 +46,8 @@ struct RecommendView: View {
     }
 
     private var loginablePlatforms: [PlatformSource] {
-        plugins.platformSources.filter { $0.canLogin && $0.mode == .enabled }
+        // Only platforms the user keeps selected (✓) in 设置 → 账号管理.
+        plugins.platformSources.filter { $0.canLogin && $0.mode == .enabled && visibility.isShown($0.id) }
     }
 
     private var showLoginPrompt: Bool {
@@ -124,9 +125,11 @@ struct RecommendView: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
-            Image(systemName: "music.note.house")
-                .font(.system(size: 40))
-                .foregroundStyle(.tertiary)
+            if !allDeselected {
+                Image(systemName: "music.note.house")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.tertiary)
+            }
             Text(emptyMessage)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -135,10 +138,8 @@ struct RecommendView: View {
                 Button("安装插件") { ui.openPluginSources() }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
-            } else if allPlatforms.isEmpty && hasHiddenPlatforms {
-                Button("打开设置") { ui.showSettings = true }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
+            } else if allDeselected {
+                EmptyView()
             } else if allPlatforms.isEmpty {
                 Button("管理插件") { ui.openPlugins() }
                     .font(.subheadline.weight(.semibold))
@@ -154,9 +155,13 @@ struct RecommendView: View {
         plugins.platformSources.contains { !visibility.isShown($0.id) }
     }
 
+    /// Nothing to show because the user deselected every platform.
+    private var allDeselected: Bool { allPlatforms.isEmpty && hasHiddenPlatforms }
+
     private var emptyMessage: String {
         if plugins.installedCount == 0 { return "安装平台插件后，这里会显示推荐歌单、新歌和热门歌曲" }
-        if allPlatforms.isEmpty && hasHiddenPlatforms { return "所有平台都已隐藏。在 设置 中点按账号卡片即可重新显示" }
+        // Every platform deselected in 设置 → 账号管理: the original just says 无内容.
+        if allDeselected { return "无内容" }
         if allPlatforms.isEmpty { return "已安装的插件没有推荐内容" }
         return "暂时没有内容，下拉刷新试试"
     }

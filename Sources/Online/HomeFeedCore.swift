@@ -448,3 +448,77 @@ enum HomeMetrics {
         (!isAlbum && count >= 6) ? 2 : 1
     }
 }
+
+// MARK: - 设置 → 账号管理 cards
+
+/// One card of 设置 → 账号管理. Tapping a card only selects (✓) or deselects (—)
+/// the platform for 推荐 / 探索 / 音乐库, like the original; signing in happens
+/// only through 登录账号. Signed-out platforms keep a card so they can be
+/// deselected too.
+struct AccountCardEntry: Equatable, Identifiable {
+    let platformID: String
+    /// The account the card shows (the active one), nil when not signed in.
+    let accountID: String?
+    let shown: Bool
+
+    var id: String { platformID }
+    var isSignedIn: Bool { accountID != nil }
+}
+
+enum AccountCardRules {
+    /// Cards in display order: signed-in platforms first, then the rest, each
+    /// group in plugin order. `platforms` are the loginable platforms in plugin
+    /// order; `accounts` maps a platform to its card's account. Platforms that
+    /// only appear in `accounts` (plugin gone or disabled) come after the
+    /// signed-in plugin platforms so their account can still be managed.
+    static func cards(platforms: [String], accounts: [String: String], visibility: PlatformVisibility) -> [AccountCardEntry] {
+        var order: [String] = []
+        var seen = Set<String>()
+        for id in platforms where seen.insert(id).inserted { order.append(id) }
+        for id in accounts.keys.sorted() where seen.insert(id).inserted { order.append(id) }
+        let entries = order.map { AccountCardEntry(platformID: $0, accountID: accounts[$0], shown: visibility.isShown($0)) }
+        return entries.filter(\.isSignedIn) + entries.filter { !$0.isSignedIn }
+    }
+
+    /// Second line of a card: 未登录 · nickname · 查询中… · nickname · membership.
+    static func statusLine(nickname: String?, membership: String, refreshing: Bool) -> String {
+        guard let nickname, !nickname.isEmpty else { return "未登录" }
+        return "\(nickname) · \(refreshing ? "查询中…" : membership)"
+    }
+
+    /// Short name for the platform picker of 添加音乐平台账号 (汽水音乐 → 汽水).
+    static func shortName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasSuffix("音乐"), trimmed.count > 2 else { return trimmed }
+        return String(trimmed.dropLast(2))
+    }
+
+    /// Whether every card is deselected (推荐 then shows 无内容).
+    static func allHidden(_ cards: [AccountCardEntry]) -> Bool {
+        !cards.isEmpty && cards.allSatisfy { !$0.shown }
+    }
+}
+
+/// The 「正在更新账号…」 row under 登录账号 / 导出 / 导入: shown while any
+/// toggle's follow-up work runs, and at least `minimumVisible` seconds so it
+/// does not flash.
+struct AccountUpdateTracker: Equatable {
+    static let minimumVisible: Double = 0.8
+    private(set) var pending: Set<Int> = []
+    private var next = 0
+
+    var isUpdating: Bool { !pending.isEmpty }
+
+    mutating func begin() -> Int {
+        next += 1
+        pending.insert(next)
+        return next
+    }
+
+    mutating func end(_ token: Int) { pending.remove(token) }
+
+    /// How much longer to wait before ending an update that started at `started`.
+    static func remainingDelay(started: Double, now: Double) -> Double {
+        max(0, minimumVisible - (now - started))
+    }
+}

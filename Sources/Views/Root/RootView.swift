@@ -37,19 +37,10 @@ struct RootView: View {
                 #endif
         }
         .sheet(item: Binding(get: { ui.loginSourceID.map(LoginTarget.init) }, set: { ui.loginSourceID = $0?.id })) { target in
-            NavigationStack {
-                LoginView(sourceID: target.id, onFinished: { ui.loginSourceID = nil })
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { ui.loginSourceID = nil } }
-                    }
-            }
-            .pluginUIPresenter(level: 1)
-            #if os(macOS)
-            .frame(minWidth: 420, minHeight: 540)
-            #endif
+            AddAccountSheet(initialSourceID: target.id, level: 1)
         }
         .sheet(isPresented: $ui.showLoginPicker) {
-            LoginPlatformPicker()
+            AddAccountSheet(level: 1)
         }
         .sheet(item: Binding(get: { ui.collectTracks.map(CollectTarget.init) }, set: { ui.collectTracks = $0?.tracks })) { target in
             CollectSheet(tracks: target.tracks)

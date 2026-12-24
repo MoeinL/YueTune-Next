@@ -1,51 +1,101 @@
 import SwiftUI
 
-/// 登录账号: choose a platform whose plugin implements `auth@1`.
+/// 添加音乐平台账号: the only place to sign in (设置 → 登录账号, the 登录 row of
+/// 推荐, 音乐库 …). A pill row picks the platform; below it the platform's
+/// sign-in methods (扫码 / 短信验证码 / 网页登录), like the original.
 @MainActor
-struct LoginPlatformPicker: View {
+struct AddAccountSheet: View {
+    var initialSourceID: String? = nil
+    /// Presenter level for plugin web pages (1 from the root, 2 from 设置).
+    var level = 2
     @Environment(\.dismiss) private var dismiss
     @State private var plugins = PluginManager.shared
+    @State private var selected: String?
 
     private var platforms: [PlatformSource] { plugins.platformSources.filter { $0.canLogin && $0.mode != .disabled } }
 
     var body: some View {
-        NavigationStack {
-            List {
+        ScrollView {
+            VStack(spacing: 20) {
+                Text("添加音乐平台账号")
+                    .font(.title3.weight(.semibold))
+                    .padding(.top, 56)
                 if platforms.isEmpty {
-                    ContentUnavailableView {
-                        Label("没有可登录的平台", systemImage: "person.crop.circle.badge.questionmark")
-                    } description: {
+                    VStack(spacing: 12) {
+                        Image(systemName: "person.crop.circle.badge.questionmark")
+                            .font(.system(size: 36))
+                            .foregroundStyle(.tertiary)
+                        Text("没有可登录的平台")
+                            .font(.headline)
                         Text("先在 设置 → 插件 安装并启用支持登录的平台插件。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        cancelButton
                     }
-                    .listRowBackground(Color.clear)
-                }
-                ForEach(platforms) { source in
-                    NavigationLink {
-                        LoginView(sourceID: source.id, onFinished: { dismiss() })
-                    } label: {
-                        HStack(spacing: 12) {
-                            SourceMarkView(source: source, size: 24, color: PlatformStyle.colors(for: source)[0])
-                            Text(source.name)
-                            Spacer()
-                            if let active = AccountStore.shared.activeAccount(for: source.id) {
-                                Text(active.nickname).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                    .padding(.top, 30)
+                } else {
+                    platformPicker
+                    if let id = selected ?? platforms.first?.id {
+                        LoginView(sourceID: id, onFinished: { dismiss() }, onCancel: { dismiss() })
+                            .id(id)
                     }
                 }
             }
-            .navigationTitle("登录账号")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            .padding(.horizontal, 28)
+            .padding(.bottom, 30)
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(LoginStyle.background)
+        .onAppear {
+            if selected == nil {
+                selected = platforms.first { $0.id == initialSourceID }?.id ?? platforms.first?.id
             }
         }
-        .pluginUIPresenter(level: 2)
+        .pluginUIPresenter(level: level)
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 520)
+        .frame(minWidth: 420, minHeight: 560)
         #endif
+        #if os(iOS)
+        .presentationDragIndicator(.hidden)
+        #endif
+    }
+
+    private var platformPicker: some View {
+        HStack(spacing: 8) {
+            ForEach(platforms) { source in
+                let isOn = (selected ?? platforms.first?.id) == source.id
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { selected = source.id }
+                } label: {
+                    VStack(spacing: 6) {
+                        SourceMarkView(source: source, size: 24, color: isOn ? Color.accentColor : Color.secondary)
+                        Text(AccountCardRules.shortName(source.name))
+                            .font(.caption)
+                            .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isOn ? Color.accentColor.opacity(0.12) : Color.clear)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+    }
+
+    private var cancelButton: some View {
+        Button("取消") { dismiss() }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
     }
 }
 
@@ -67,6 +117,7 @@ struct LoginView: View {
 
     let sourceID: String
     var onFinished: () -> Void = {}
+    var onCancel: () -> Void = {}
 
     @State private var method: Method = .qr
     @State private var qrImage: Image?
@@ -96,24 +147,36 @@ struct LoginView: View {
     }
 
     var body: some View {
-        Form {
+        VStack(spacing: 16) {
             if methods.count > 1 {
                 Picker("登录方式", selection: $method) {
                     ForEach(methods) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
+                .labelsHidden()
             }
-            switch method {
-            case .qr: qrSection
-            case .sms: smsSection
-            case .web: webSection
+            if methods.isEmpty {
+                Text(client == nil ? "平台插件没有运行，请稍后再试。" : "这个平台的插件不支持登录。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 20)
+                cancelButton
+            } else {
+                switch method {
+                case .qr: qrSection
+                case .sms: smsSection
+                case .web: webSection
+                }
             }
             if let errorText {
-                Section { Text(errorText).foregroundStyle(.red).font(.footnote) }
+                Text(errorText)
+                    .foregroundStyle(.red)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
             }
         }
-        .navigationTitle(source?.name ?? "登录")
+        .frame(maxWidth: .infinity)
         .onAppear {
             if !methods.contains(method), let first = methods.first { method = first }
             if method == .qr { startQR() }
@@ -129,39 +192,57 @@ struct LoginView: View {
         }
     }
 
+    private var cancelButton: some View {
+        Button("取消") { onCancel() }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+    }
+
     // MARK: QR
 
     @ViewBuilder
     private var qrSection: some View {
         let channels = client?.qrChannels ?? []
         if channels.count > 1 {
-            Section {
-                Picker("扫码渠道", selection: Binding(get: { qrChannel ?? channels.first?["id"]?.stringValue ?? "" },
-                                                 set: { qrChannel = $0; startQR() })) {
-                    ForEach(channels.indices, id: \.self) { i in
-                        Text(channels[i]["name"]?.stringValue ?? "").tag(channels[i]["id"]?.stringValue ?? "")
-                    }
+            Picker("扫码渠道", selection: Binding(get: { qrChannel ?? channels.first?["id"]?.stringValue ?? "" },
+                                             set: { qrChannel = $0; startQR() })) {
+                ForEach(channels.indices, id: \.self) { i in
+                    Text(channels[i]["name"]?.stringValue ?? "").tag(channels[i]["id"]?.stringValue ?? "")
                 }
             }
+            .pickerStyle(.menu)
         }
-        Section {
-            VStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16).fill(.white)
-                    if let qrImage {
-                        qrImage.resizable().scaledToFit().padding(14)
-                    } else {
-                        ProgressView()
-                    }
-                }
-                .frame(width: 230, height: 230)
-                if !qrPrompt.isEmpty { Text(qrPrompt).font(.subheadline).multilineTextAlignment(.center) }
-                if !qrStatus.isEmpty { Text(qrStatus).font(.footnote).foregroundStyle(.secondary) }
-                Button("刷新二维码") { startQR() }.font(.footnote)
+        VStack(spacing: 14) {
+            if !qrPrompt.isEmpty {
+                Text(qrPrompt)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+                if let qrImage {
+                    qrImage.resizable().scaledToFit().padding(16)
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(width: 210, height: 210)
+            .padding(.vertical, 4)
+            Text(qrStatus.isEmpty ? "正在获取二维码…" : qrStatus)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("刷新二维码") { startQR() }
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(.plain)
+            cancelButton
         }
+        .padding(.top, 4)
     }
 
     private func startQR() {
@@ -180,7 +261,7 @@ struct LoginView: View {
                 if let b64 = qr["imageBase64"]?.nonEmptyString { qrImage = QRCode.image(base64: b64) }
                 else if let url = qr["url"]?.nonEmptyString { qrImage = QRCode.image(for: url) }
                 let channelPrompt = client.qrChannels.first { $0["id"]?.stringValue == channel }?["prompt"]?.stringValue
-                qrPrompt = qr["prompt"]?.stringValue ?? channelPrompt ?? "请使用 \(source?.name ?? "") App 扫码登录"
+                qrPrompt = qr["prompt"]?.stringValue ?? channelPrompt ?? "使用\(source?.name ?? "") App 扫码登录"
                 qrStatus = "等待扫码"
                 var failures = 0
                 while !Task.isCancelled {
@@ -230,31 +311,40 @@ struct LoginView: View {
 
     @ViewBuilder
     private var smsSection: some View {
-        Section {
-            HStack {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text("+\(countryCode)").foregroundStyle(.secondary)
                 TextField("手机号", text: $phone)
                     #if os(iOS)
                     .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
                     #endif
             }
-            HStack {
+            .loginField()
+            HStack(spacing: 10) {
                 TextField("验证码", text: $code)
                     #if os(iOS)
                     .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
                     #endif
                 Button(resendRemaining > 0 ? "\(resendRemaining) 秒" : "获取验证码") { sendCode() }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
                     .disabled(resendRemaining > 0 || working || phone.filter(\.isNumber).count < 5)
+                    .opacity(resendRemaining > 0 || phone.filter(\.isNumber).count < 5 ? 0.5 : 1)
             }
-        }
-        Section {
-            Button {
-                smsLogin()
-            } label: {
-                HStack { Spacer(); if working { ProgressView() } else { Text("登录") }; Spacer() }
+            .loginField()
+            Button { smsLogin() } label: {
+                LoginCapsuleLabel(title: "登录", working: working)
             }
+            .buttonStyle(.plain)
             .disabled(working || code.isEmpty || phone.isEmpty)
+            .opacity(code.isEmpty || phone.isEmpty ? 0.55 : 1)
+            .padding(.top, 4)
+            cancelButton
         }
+        .padding(.top, 8)
     }
 
     private func sendCode() {
@@ -298,16 +388,24 @@ struct LoginView: View {
 
     @ViewBuilder
     private var webSection: some View {
-        Section {
-            Button {
-                webLogin()
-            } label: {
-                HStack { Spacer(); if working { ProgressView() } else { Text("打开 \(source?.name ?? "") 登录页") }; Spacer() }
+        VStack(spacing: 14) {
+            Image(systemName: "globe")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，YueTune 只保存登录凭证。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { webLogin() } label: {
+                LoginCapsuleLabel(title: "打开登录网页", working: working)
             }
+            .buttonStyle(.plain)
             .disabled(working)
-        } footer: {
-            Text("在平台自己的网页上登录。登录完成后会自动返回。")
+            .padding(.top, 4)
+            cancelButton
         }
+        .padding(.top, 8)
     }
 
     private func webLogin() {
@@ -332,5 +430,55 @@ struct LoginView: View {
         guard !credentials.isEmpty else { throw PluginError("invalid-argument", "插件没有返回登录凭证") }
         try await AccountStore.shared.completeLogin(sourceID: sourceID, credentials: credentials, nickname: nickname)
         onFinished()
+    }
+}
+
+/// Pink gradient capsule button of 添加音乐平台账号.
+struct LoginCapsuleLabel: View {
+    let title: String
+    var working = false
+
+    var body: some View {
+        ZStack {
+            if working {
+                ProgressView().tint(.white)
+            } else {
+                Text(title).font(.headline).foregroundStyle(.white)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 48)
+        .background {
+            Capsule().fill(LinearGradient(colors: [Color.accentColor.opacity(0.85), Color.accentColor],
+                                          startPoint: .leading, endPoint: .trailing))
+        }
+        .contentShape(Capsule())
+    }
+}
+
+enum LoginStyle {
+    static var background: Color {
+        #if canImport(UIKit)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
+    static var field: Color {
+        #if canImport(UIKit)
+        Color(uiColor: .secondarySystemBackground)
+        #else
+        Color(nsColor: .controlBackgroundColor)
+        #endif
+    }
+}
+
+private extension View {
+    func loginField() -> some View {
+        self
+            .padding(.horizontal, 14)
+            .frame(height: 48)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LoginStyle.field))
     }
 }
